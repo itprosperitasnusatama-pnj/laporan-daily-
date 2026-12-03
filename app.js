@@ -1,0 +1,582 @@
+/* Laporan Daily: import Excel Laporan Daily, lalu buat ringkasan per hari.
+   Semua proses di browser. Tidak ada data yang dikirim ke server. */
+(function () {
+  "use strict";
+
+  var STORE_LAST = "ld.lastImport.v1";
+  var STORE_PARAM = "ld.params.v1.";
+  var DEBUG = /[?&]debug=1/.test(location.search);
+  function log() { if (DEBUG && window.console) console.log.apply(console, ["[LaporanDaily]"].concat([].slice.call(arguments))); }
+
+  var BULAN = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+  var BLN = ["Jan", "Feb", "Mar", "Apr", "Mei", "Jun", "Jul", "Agu", "Sep", "Okt", "Nov", "Des"];
+  var HARI = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+
+  /* Kolom yang dibaca dari Excel. Dicocokkan dengan teks judul kolom (baris 1 sampai 10).
+     pol: "down" artinya turun = baik, "up" naik = baik, "flat" netral. */
+  var FIELDS = [
+    { key: "jual", match: ["PENJUALAN"], label: "Penjualan", unit: "rp" },
+    { key: "terima", match: ["PENERIMAAN PIUTANG"], label: "Penerimaan piutang", unit: "rp" },
+    { key: "piutang", match: ["SISA PIUTANG"], label: "Sisa piutang", unit: "rp", pol: "down" },
+    { key: "dry", match: ["SISA STOCK DRY"], label: "Stock dry", unit: "rp", pol: "flat" },
+    { key: "frozen", match: ["SISA STOCK FROZEN"], label: "Stock frozen", unit: "rp", pol: "flat" },
+    { key: "rdry", match: ["SISA STOCK RETUR DRY"], label: "Stock retur dry", unit: "rp", pol: "down" },
+    { key: "rfrozen", match: ["SISA STOCK RETUR FROZEN"], label: "Stock retur frozen", unit: "rp", pol: "down" },
+    { key: "bs", match: ["SISA STOCK BS"], label: "Stock BS", unit: "rp", pol: "down" },
+    { key: "sklaim", match: ["SISA STOCK KLAIM"], label: "Stock klaim", unit: "rp", pol: "down" },
+    { key: "hutang", match: ["SISA HUTANG"], label: "Sisa hutang", unit: "rp", pol: "down" },
+    { key: "rbeli", match: ["SISA RETUR PEMBELIAN"], label: "Sisa retur pembelian", unit: "rp", pol: "down" },
+    { key: "klaiman", match: ["SISA KLAIMAN"], label: "Sisa klaiman", unit: "rp", pol: "down" },
+    { key: "cair", match: ["PENCAIRAN KLAIMAN"], label: "Pencairan klaiman", unit: "rp", pol: "flat" },
+    { key: "notaKirim", match: ["NOTA YANG BELUM TERKIRIM", "NOTA BELUM TERKIRIM"], label: "Nota belum terkirim", unit: "n", pol: "down" },
+    { key: "notaBalik", match: ["NOTA YANG BELUM BALIK", "NOTA BELUM BALIK"], label: "Nota belum balik", unit: "n", pol: "down" }
+  ];
+  var FIELD = {}; FIELDS.forEach(function (f) { FIELD[f.key] = f; });
+  var SECTIONS = {
+    stock: ["dry", "frozen", "rdry", "rfrozen", "bs", "sklaim"],
+    hutang: ["hutang", "rbeli", "klaiman", "cair"],
+    nota: ["notaKirim", "notaBalik"]
+  };
+  var PARAMS = [
+    { key: "targetJual", label: "Target penjualan sebulan", input: "pTJ", src: "sTJ" },
+    { key: "targetTerima", label: "Target penerimaan piutang sebulan", input: "pTP", src: "sTP" },
+    { key: "jualLalu", label: "Penjualan bulan lalu", input: "pJL", src: "sJL" },
+    { key: "piutangLalu", label: "Sisa piutang bulan lalu", input: "pPL", src: "sPL" }
+  ];
+
+  var state = { data: null, sheetIdx: 0, dayIdx: 0 };
+  var $ = function (id) { return document.getElementById(id); };
+
+  /* ---------- Penyimpanan lokal (aman bila diblokir) ---------- */
+  var memParams = {};
+  function storeGet(k) { try { var v = localStorage.getItem(k); if (v) return JSON.parse(v); } catch (e) { log("localStorage tidak bisa dibaca", e); } return memParams[k] || null; }
+  function storeSet(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch (e) { log("localStorage gagal", e); return false; } }
+
+  /* ---------- Format angka ---------- */
+  function fmtNum(n, dec) {
+    return Number(n).toLocaleString("id-ID", { minimumFractionDigits: dec || 0, maximumFractionDigits: dec || 0 });
+  }
+  function fmtShort(n) {
+    if (n === null || n === undefined || isNaN(n)) return "–";
+    var a = Math.abs(n), s = n < 0 ? "-" : "";
+    if (a >= 1e12) return s + trim(a / 1e12) + " T";
+    if (a >= 1e9) return s + trim(a / 1e9) + " M";
+    if (a >= 1e6) return s + trim(a / 1e6) + " jt";
+    if (a >= 1e3) return s + trim(a / 1e3) + " rb";
+    return s + fmtNum(a);
+  }
+  function trim(x) { return fmtNum(x, x >= 100 ? 0 : x >= 10 ? 1 : 2).replace(/,0+$/, "").replace(/(,\d*?)0+$/, "$1"); }
+  function rp(n) { return n === null || n === undefined || isNaN(n) ? "–" : "Rp " + fmtShort(n); }
+  function rpFull(n) { return n === null || n === undefined || isNaN(n) ? "" : "Rp " + fmtNum(Math.round(n)); }
+  function val(f, n) { return f.unit === "n" ? (n === null || n === undefined ? "–" : fmtNum(n)) : rp(n); }
+  function pct(x) { return x === null || isNaN(x) || !isFinite(x) ? "–" : fmtNum(x * 100, x * 100 < 10 ? 1 : 0) + "%"; }
+  function parseInput(s) {
+    if (s === null || s === undefined) return null;
+    var t = String(s).trim().toLowerCase().replace(/^rp\.?\s*/, "");
+    if (!t) return null;
+    var mult = 1;
+    var m = t.match(/\s*(t|m|jt|rb)$/);
+    if (m) { mult = { t: 1e12, m: 1e9, jt: 1e6, rb: 1e3 }[m[1]]; t = t.slice(0, -m[0].length); t = t.replace(/\./g, "").replace(",", "."); }
+    else t = t.replace(/[.\s]/g, "").replace(",", ".");
+    var n = Number(t);
+    return isFinite(n) ? n * mult : NaN;
+  }
+  function esc(s) { return String(s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
+  function norm(s) { return String(s || "").toUpperCase().replace(/\(.*?\)/g, " ").replace(/[^A-Z0-9 ]/g, " ").replace(/\s+/g, " ").trim(); }
+
+  /* ---------- Baca Excel ---------- */
+  function cellAt(ws, r, c) { return ws[XLSX.utils.encode_cell({ r: r, c: c })]; }
+  function numAt(ws, r, c) {
+    var cell = cellAt(ws, r, c);
+    if (!cell || cell.v === null || cell.v === undefined || cell.v === "") return null;
+    if (cell.t === "n") return cell.v;
+    if (cell.t === "s") { var n = parseInput(cell.v); return n === null || isNaN(n) ? null : n; }
+    return null;
+  }
+  function dateAt(ws, r, c) {
+    var cell = cellAt(ws, r, c);
+    if (!cell) return null;
+    if (cell.t === "d" && cell.v instanceof Date) return { y: cell.v.getFullYear(), m: cell.v.getMonth() + 1, d: cell.v.getDate() };
+    if (cell.t === "n" && cell.v > 20000 && cell.v < 80000) {
+      var p = XLSX.SSF.parse_date_code(cell.v);
+      return p ? { y: p.y, m: p.m, d: p.d } : null;
+    }
+    if (cell.t === "s") {
+      var m = String(cell.v).trim().match(/^(\d{1,2})[\/\-. ](\d{1,2})[\/\-. ](\d{2,4})$/);
+      if (m) { var y = +m[3]; if (y < 100) y += 2000; return { y: y, m: +m[2], d: +m[1] }; }
+    }
+    return null;
+  }
+
+  function parseSheet(ws, name) {
+    if (!ws || !ws["!ref"]) return null;
+    var range = XLSX.utils.decode_range(ws["!ref"]);
+    var maxHdr = Math.min(range.e.r, 9);
+    var cols = {}, dateCol = -1, hdrRow = -1, tJualCol = -1, tTerimaCol = -1;
+    for (var r = range.s.r; r <= maxHdr; r++) {
+      for (var c = range.s.c; c <= range.e.c; c++) {
+        var cell = cellAt(ws, r, c);
+        if (!cell || cell.t !== "s") continue;
+        var t = norm(cell.v);
+        if (t === "TANGGAL" && dateCol < 0) dateCol = c;
+        if (t.indexOf("TARGET PENJUALAN") === 0) tJualCol = c;
+        if (t.indexOf("TARGET PENERIMAAN") === 0) tTerimaCol = c;
+        FIELDS.forEach(function (f) {
+          if (cols[f.key] === undefined && f.match.indexOf(t) >= 0) { cols[f.key] = c; hdrRow = Math.max(hdrRow, r); }
+        });
+      }
+    }
+    if (cols.jual === undefined || cols.terima === undefined) { log("sheet dilewati", name, cols); return null; }
+    if (dateCol < 0) dateCol = cols.jual - 1;
+
+    var days = [], params = { targetJual: null, targetTerima: null, jualLalu: null, piutangLalu: null };
+    for (r = hdrRow + 1; r <= range.e.r; r++) {
+      var dt = dateAt(ws, r, dateCol);
+      if (dt) {
+        var v = {}, any = false;
+        FIELDS.forEach(function (f) { var n = numAt(ws, r, cols[f.key]); v[f.key] = n; if (n !== null) any = true; });
+        days.push({ y: dt.y, m: dt.m, d: dt.d, v: v, filled: any, row: r + 1 });
+        continue;
+      }
+      var lblCell = cellAt(ws, r, dateCol), lbl = lblCell && lblCell.t === "s" ? norm(lblCell.v) : "";
+      if (!lbl) continue;
+      if (lbl.indexOf("TARGET") === 0) {
+        if (tJualCol >= 0) params.targetJual = numAt(ws, r, tJualCol);
+        if (tTerimaCol >= 0) params.targetTerima = numAt(ws, r, tTerimaCol);
+      }
+      if (lbl.indexOf("BULAN LALU") >= 0 || lbl.indexOf("BLN LALU") >= 0) {
+        var isJual = lbl.indexOf("PENJUALAN") >= 0, isPiut = lbl.indexOf("PIUTANG") >= 0, both = !isJual && !isPiut;
+        if (isJual || both) { var a = numAt(ws, r, cols.jual); if (a !== null) params.jualLalu = a; }
+        if (isPiut || both) { var b = numAt(ws, r, cols.piutang); if (b !== null) params.piutangLalu = b; }
+      }
+    }
+    if (!days.length) return null;
+    var y = days[0].y, m = days[0].m;
+    days = days.filter(function (d) { return d.y === y && d.m === m; }).sort(function (a, b) { return a.d - b.d; });
+    var missing = FIELDS.filter(function (f) { return cols[f.key] === undefined; }).map(function (f) { return f.label; });
+    return { name: name, y: y, m: m, dim: new Date(y, m, 0).getDate(), days: days, params: params, missing: missing };
+  }
+
+  function parseWorkbook(buf) {
+    var wb = XLSX.read(buf, { type: "array", cellDates: false, cellFormula: false, cellHTML: false, cellStyles: false });
+    var sheets = [];
+    wb.SheetNames.forEach(function (n) {
+      try { var s = parseSheet(wb.Sheets[n], n); if (s) sheets.push(s); }
+      catch (e) { log("gagal baca sheet", n, e); }
+    });
+    sheets.sort(function (a, b) { return a.y * 12 + a.m - (b.y * 12 + b.m); });
+    return sheets;
+  }
+
+  /* ---------- Parameter (Excel atau isian web) ---------- */
+  function paramKey(s) { return STORE_PARAM + s.y + "-" + s.m; }
+  function getParams(s) {
+    var saved = storeGet(paramKey(s)) || {}, out = {};
+    PARAMS.forEach(function (p) {
+      var x = s.params[p.key];
+      if (x !== null && x !== undefined) out[p.key] = { v: x, src: "excel" };
+      else if (saved[p.key] !== null && saved[p.key] !== undefined) out[p.key] = { v: saved[p.key], src: "web" };
+      else out[p.key] = { v: null, src: null };
+    });
+    return out;
+  }
+
+  /* ---------- Hitung ringkasan ---------- */
+  function compute(s, idx) {
+    var day = s.days[idx], P = getParams(s);
+    var prev = null;
+    for (var i = idx - 1; i >= 0; i--) { if (s.days[i].filled) { prev = s.days[i]; break; } }
+    var cumJual = 0, cumTerima = 0;
+    for (i = 0; i <= idx; i++) { cumJual += s.days[i].v.jual || 0; cumTerima += s.days[i].v.terima || 0; }
+    function block(cum, today, target) {
+      var tgtToDate = target ? target / s.dim * day.d : null;
+      var daily = target ? target / s.dim : null;
+      var left = s.dim - day.d;
+      var remain = target !== null ? target - cum : null;
+      return {
+        today: today, cum: cum, target: target, tgtToDate: tgtToDate, daily: daily,
+        ach: tgtToDate ? cum / tgtToDate : null,
+        achMonth: target ? cum / target : null,
+        achToday: daily && today !== null ? today / daily : null,
+        remain: remain, left: left,
+        needPerDay: remain !== null && left > 0 ? Math.max(remain, 0) / left : null,
+        avg: cum / day.d
+      };
+    }
+    var jl = P.jualLalu.v;
+    function ar(piut) { return piut !== null && jl ? piut / jl * 30 : null; }
+    return {
+      s: s, day: day, prev: prev, P: P,
+      jual: block(cumJual, day.v.jual, P.targetJual.v),
+      terima: block(cumTerima, day.v.terima, P.targetTerima.v),
+      arDays: ar(day.v.piutang),
+      arPrev: prev ? ar(prev.v.piutang) : null
+    };
+  }
+
+  /* ---------- Render ---------- */
+  function longDate(d) { var dt = new Date(d.y, d.m - 1, d.d); return HARI[dt.getDay()] + ", " + d.d + " " + BULAN[d.m - 1] + " " + d.y; }
+  function shortDate(d) { return d.d + " " + BLN[d.m - 1] + " " + d.y; }
+
+  function deltaHtml(f, now, before, pol) {
+    if (now === null || before === null || before === undefined) return "";
+    var diff = now - before;
+    if (Math.abs(diff) < 1e-9) return '<span class="delta">tetap</span>';
+    var p = pol || f.pol || "flat", cls = "";
+    if (p === "down") cls = diff < 0 ? "good" : "bad";
+    if (p === "up") cls = diff > 0 ? "good" : "bad";
+    var txt = (diff > 0 ? "▲ " : "▼ ") + (f.unit === "n" ? fmtNum(Math.abs(diff)) : fmtShort(Math.abs(diff)));
+    return '<span class="delta ' + cls + '" title="Dibanding ' + esc(shortDate(beforeDay)) + '">' + txt + "</span>";
+  }
+  var beforeDay = null;
+
+  function pctBar(x) {
+    if (x === null || !isFinite(x)) return '<div class="pct"><div class="meter"><i style="width:0"></i></div><b>–</b></div>';
+    var cls = x >= 1 ? "good" : x >= 0.9 ? "mid" : "bad";
+    return '<div class="pct ' + cls + '"><div class="meter"><i style="width:' + Math.min(100, Math.max(2, x * 100)).toFixed(1) + '%"></i></div><b>' + pct(x) + "</b></div>";
+  }
+
+  function salesSection(title, icon, b, unitLabel) {
+    var noTarget = b.target === null;
+    var rows = [
+      ["Total bulan ini (s.d. hari ini)", rp(b.cum), rpFull(b.cum)],
+      ["Target s.d. hari ini", noTarget ? '<span class="empty">target belum diisi</span>' : rp(b.tgtToDate), rpFull(b.tgtToDate)],
+      ["Target sebulan", noTarget ? '<span class="empty">–</span>' : rp(b.target), rpFull(b.target)],
+      ["Pencapaian dari target sebulan", noTarget ? "–" : pct(b.achMonth), ""],
+      ["Rata-rata per hari", rp(b.avg), rpFull(b.avg)]
+    ];
+    if (!noTarget) {
+      rows.push(["Sisa target", b.remain <= 0 ? '<span style="color:var(--ok)">Tercapai</span>' : rp(b.remain), b.remain > 0 ? rpFull(b.remain) : ""]);
+      if (b.remain > 0 && b.left > 0) rows.push(["Perlu per hari (" + b.left + " hari lagi)", rp(b.needPerDay), rpFull(b.needPerDay)]);
+    }
+    return '<section class="sec"><h3>' + icon + esc(title) + "</h3>" +
+      '<div class="big"><span class="val" title="' + rpFull(b.today) + '">' + (b.today === null ? '<span class="empty" style="font-size:20px">belum diisi</span>' : rp(b.today)) + '</span><span class="cap">' + unitLabel + (b.achToday !== null ? " · " + pct(b.achToday) + " dari target harian" : "") + "</span></div>" +
+      '<div class="muted" style="font-size:12.5px;margin-top:8px">Realisasi vs target (kumulatif)</div>' + pctBar(noTarget ? null : b.ach) +
+      '<table class="kv">' + rows.map(function (r) { return "<tr><td>" + r[0] + '</td><td class="n"' + (r[2] ? ' title="' + r[2] + '"' : "") + ">" + r[1] + "</td></tr>"; }).join("") + "</table></section>";
+  }
+
+  function listSection(title, icon, keys, R, extra) {
+    var rows = keys.map(function (k) {
+      var f = FIELD[k], now = R.day.v[k], before = R.prev ? R.prev.v[k] : null;
+      return "<tr><td>" + esc(f.label) + '</td><td class="n" title="' + (f.unit === "rp" ? rpFull(now) : "") + '">' + (now === null ? '<span class="empty">–</span>' : val(f, now)) + '</td><td class="d">' + deltaHtml(f, now, before) + "</td></tr>";
+    }).join("");
+    return '<section class="sec"><h3>' + icon + esc(title) + '</h3><table class="kv">' + (extra || "") + rows + "</table></section>";
+  }
+
+  function chartSvg(s, idx, key, target) {
+    var W = 640, H = 220, L = 54, Rm = 12, T = 12, B = 26;
+    var dim = s.dim, cum = 0, pts = [], bars = [], maxBar = 0;
+    for (var i = 0; i < s.days.length && i <= idx; i++) {
+      var v = s.days[i].v[key];
+      cum += v || 0;
+      pts.push([s.days[i].d, cum]);
+      if (v) { bars.push([s.days[i].d, v]); maxBar = Math.max(maxBar, v); }
+    }
+    var maxY = Math.max(cum, target || 0, 1) * 1.08;
+    var x = function (d) { return L + (d - 0.5) / dim * (W - L - Rm); };
+    var y = function (v) { return T + (1 - v / maxY) * (H - T - B); };
+    var g = "";
+    for (var k = 0; k <= 4; k++) {
+      var gv = maxY / 4 * k, gy = y(gv);
+      g += '<line x1="' + L + '" x2="' + (W - Rm) + '" y1="' + gy.toFixed(1) + '" y2="' + gy.toFixed(1) + '" stroke="#E4ECF1"/>' +
+        '<text x="' + (L - 6) + '" y="' + (gy + 4).toFixed(1) + '" text-anchor="end" font-size="11" fill="#56656F">' + fmtShort(gv) + "</text>";
+    }
+    [1, 5, 10, 15, 20, 25, dim].forEach(function (d) {
+      if (d <= dim) g += '<text x="' + x(d).toFixed(1) + '" y="' + (H - 8) + '" text-anchor="middle" font-size="11" fill="#56656F">' + d + "</text>";
+    });
+    var bw = Math.max(3, (W - L - Rm) / dim * 0.6), barScale = maxY * 0.45;
+    var barsSvg = bars.map(function (b) {
+      var h = (b[1] / Math.max(maxBar, 1)) * (barScale / maxY) * (H - T - B);
+      return '<rect x="' + (x(b[0]) - bw / 2).toFixed(1) + '" y="' + (H - B - h).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + h.toFixed(1) + '" fill="#B9D3E3" rx="2"/>';
+    }).join("");
+    var tgt = target ? '<line x1="' + x(0.5).toFixed(1) + '" y1="' + y(0).toFixed(1) + '" x2="' + x(dim + 0.5).toFixed(1) + '" y2="' + y(target).toFixed(1) + '" stroke="#8A9AA5" stroke-width="2" stroke-dasharray="6 4"/>' : "";
+    var line = pts.length ? '<polyline fill="none" stroke="#10638F" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" points="' + pts.map(function (p) { return x(p[0]).toFixed(1) + "," + y(p[1]).toFixed(1); }).join(" ") + '"/>' : "";
+    var last = pts[pts.length - 1];
+    var dot = last ? '<circle cx="' + x(last[0]).toFixed(1) + '" cy="' + y(last[1]).toFixed(1) + '" r="5" fill="#10638F" stroke="#fff" stroke-width="2"/>' : "";
+    return '<svg viewBox="0 0 ' + W + " " + H + '" role="img" aria-label="Grafik kumulatif">' + g + barsSvg + tgt + line + dot + "</svg>";
+  }
+
+  var IC = {
+    jual: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m3 17 6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>',
+    terima: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>',
+    piutang: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="9"/></svg>',
+    stock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/></svg>',
+    hutang: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
+    nota: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6"/></svg>',
+    chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/></svg>'
+  };
+
+  function renderReport() {
+    var s = state.data.sheets[state.sheetIdx], idx = state.dayIdx, R = compute(s, idx);
+    beforeDay = R.prev;
+    var prevTxt = R.prev ? "Perubahan dibanding " + shortDate(R.prev) : "Belum ada hari sebelumnya untuk dibandingkan";
+    var arRow = "<tr><td>AR Days</td><td class=\"n\">" + (R.arDays === null ? '<span class="empty">' + (R.P.jualLalu.v ? "–" : "isi penjualan bln lalu") + "</span>" : fmtNum(R.arDays, 1) + " hari") + '</td><td class="d">' +
+      (R.arDays !== null && R.arPrev !== null ? deltaHtml({ unit: "n" }, Math.round(R.arDays * 10) / 10, Math.round(R.arPrev * 10) / 10, "down").replace(/(▲|▼) ([\d.,]+)/, "$1 $2 hr") : "") + "</td></tr>";
+    var html =
+      '<header class="rhead"><img src="logo-mark.png" alt="" width="40" height="50"><div><h2>Laporan Daily</h2><div class="sub">' + esc(longDate(R.day)) + '</div></div><div class="day">Hari ke<b>' + R.day.d + "/" + s.dim + "</b></div></header>" +
+      '<div class="rbody">' +
+      salesSection("Penjualan", IC.jual, R.jual, "penjualan hari ini") +
+      salesSection("Penerimaan piutang", IC.terima, R.terima, "diterima hari ini") +
+      '<section class="sec"><h3>' + IC.piutang + 'Piutang</h3><table class="kv">' +
+      "<tr><td>Sisa piutang</td><td class=\"n\" title=\"" + rpFull(R.day.v.piutang) + "\">" + (R.day.v.piutang === null ? '<span class="empty">–</span>' : rp(R.day.v.piutang)) + '</td><td class="d">' + deltaHtml(FIELD.piutang, R.day.v.piutang, R.prev ? R.prev.v.piutang : null) + "</td></tr>" +
+      arRow +
+      "<tr><td>Sisa piutang bulan lalu</td><td class=\"n\">" + rp(R.P.piutangLalu.v) + '</td><td class="d"></td></tr>' +
+      "<tr><td>Penjualan bulan lalu</td><td class=\"n\">" + rp(R.P.jualLalu.v) + '</td><td class="d"></td></tr>' +
+      "</table></section>" +
+      listSection("Nota", IC.nota, SECTIONS.nota, R) +
+      listSection("Stock", IC.stock, SECTIONS.stock, R) +
+      listSection("Hutang & klaim", IC.hutang, SECTIONS.hutang, R) +
+      '<section class="sec"><h3>' + IC.chart + 'Penjualan kumulatif</h3><div class="chart">' + chartSvg(s, idx, "jual", R.jual.target) + '</div><div class="legend"><span><i></i>Realisasi kumulatif</span>' + (R.jual.target ? '<span><i class="t"></i>Target</span>' : "") + '<span><i class="bar"></i>Harian</span></div></section>' +
+      '<section class="sec"><h3>' + IC.chart + 'Penerimaan piutang kumulatif</h3><div class="chart">' + chartSvg(s, idx, "terima", R.terima.target) + '</div><div class="legend"><span><i></i>Realisasi kumulatif</span>' + (R.terima.target ? '<span><i class="t"></i>Target</span>' : "") + '<span><i class="bar"></i>Harian</span></div></section>' +
+      "</div>" +
+      '<div class="rfoot">' + esc(prevTxt) + ". Target harian = target sebulan ÷ " + s.dim + " hari. AR Days = sisa piutang ÷ penjualan bulan lalu × 30.</div>";
+    $("report").innerHTML = html;
+    renderNotice(s, R);
+  }
+
+  function renderNotice(s, R) {
+    var msgs = [];
+    if (!R.day.filled) msgs.push("Tanggal " + shortDate(R.day) + " belum diisi di Excel.");
+    var miss = PARAMS.filter(function (p) { return R.P[p.key].v === null; }).map(function (p) { return p.label.toLowerCase(); });
+    if (miss.length) msgs.push("Belum ada " + miss.join(", ") + ". Pencapaian target dan AR Days belum bisa dihitung.");
+    if (s.missing.length) msgs.push("Kolom tidak ditemukan di Excel: " + s.missing.join(", ") + ".");
+    var n = $("notice");
+    if (!msgs.length) { n.hidden = true; n.innerHTML = ""; return; }
+    n.hidden = false;
+    n.innerHTML = "<div>" + msgs.map(esc).join("<br>") + "</div>" + (miss.length ? '<button class="btn small" type="button" id="noticeFix">Isi sekarang</button>' : "");
+    var b = $("noticeFix"); if (b) b.onclick = openSettings;
+  }
+
+  function renderTable() {
+    var s = state.data.sheets[state.sheetIdx], P = getParams(s);
+    var cols = ["jual", "terima", "piutang", "dry", "frozen", "rdry", "rfrozen", "bs", "sklaim", "hutang", "rbeli", "klaiman", "cair", "notaKirim", "notaBalik"];
+    var head = "<thead><tr><th>Tanggal</th><th>Penjualan</th><th>Kumulatif</th><th>Vs target</th><th>Penerimaan</th><th>Kumulatif</th><th>Vs target</th>" +
+      cols.slice(2).map(function (k) { return "<th>" + esc(FIELD[k].label) + "</th>"; }).join("") + "<th>AR Days</th></tr></thead>";
+    var cj = 0, ct = 0, body = s.days.map(function (d, i) {
+      cj += d.v.jual || 0; ct += d.v.terima || 0;
+      var tj = P.targetJual.v ? P.targetJual.v / s.dim * d.d : null, tt = P.targetTerima.v ? P.targetTerima.v / s.dim * d.d : null;
+      var ar = d.v.piutang !== null && P.jualLalu.v ? d.v.piutang / P.jualLalu.v * 30 : null;
+      var cells = d.filled ? [rp(d.v.jual), rp(cj), tj ? pct(cj / tj) : "–", rp(d.v.terima), rp(ct), tt ? pct(ct / tt) : "–"]
+        .concat(cols.slice(2).map(function (k) { return val(FIELD[k], d.v[k]); })).concat([ar === null ? "–" : fmtNum(ar, 1)]) : [];
+      return '<tr data-i="' + i + '" class="' + (i === state.dayIdx ? "sel " : "") + (d.filled ? "" : "blank") + '"><td>' + esc(shortDate(d)) + "</td>" +
+        (d.filled ? cells.map(function (c) { return "<td>" + c + "</td>"; }).join("") : '<td colspan="' + (cols.length + 5) + '" style="text-align:left">belum diisi</td>') + "</tr>";
+    }).join("");
+    var t = $("monthTable");
+    t.innerHTML = head + "<tbody>" + body + "</tbody>";
+    t.querySelectorAll("tbody tr").forEach(function (tr) {
+      tr.onclick = function () { state.dayIdx = +tr.getAttribute("data-i"); syncDateSel(); showTab("sum"); renderReport(); };
+    });
+  }
+
+  function syncDateSel() {
+    var s = state.data.sheets[state.sheetIdx];
+    var sel = $("dateSel");
+    sel.innerHTML = s.days.map(function (d, i) { return '<option value="' + i + '">' + esc(longDate(d)) + (d.filled ? "" : " (kosong)") + "</option>"; }).join("");
+    sel.value = String(state.dayIdx);
+    $("prevDay").disabled = state.dayIdx <= 0;
+    $("nextDay").disabled = state.dayIdx >= s.days.length - 1;
+  }
+
+  function lastFilled(s) {
+    for (var i = s.days.length - 1; i >= 0; i--) if (s.days[i].filled) return i;
+    return 0;
+  }
+
+  function showDashboard() {
+    var D = state.data;
+    $("viewImport").hidden = true;
+    $("viewDash").hidden = false;
+    $("fileName").textContent = D.fileName;
+    $("fileTime").textContent = "Diimport " + new Date(D.importedAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
+    var ss = $("sheetSel");
+    ss.innerHTML = D.sheets.map(function (s, i) { return '<option value="' + i + '">' + esc(BULAN[s.m - 1] + " " + s.y) + " (" + esc(s.name) + ")</option>"; }).join("");
+    ss.value = String(state.sheetIdx);
+    $("sheetGrp").hidden = D.sheets.length < 2;
+    syncDateSel();
+    renderReport();
+    if (!$("viewTable").hidden) renderTable();
+  }
+
+  function showTab(which) {
+    var sum = which === "sum";
+    $("tabSum").setAttribute("aria-selected", String(sum));
+    $("tabTable").setAttribute("aria-selected", String(!sum));
+    $("viewSum").hidden = !sum;
+    $("viewTable").hidden = sum;
+    if (!sum) renderTable();
+  }
+
+  /* ---------- Pengaturan target ---------- */
+  function openSettings() {
+    var s = state.data.sheets[state.sheetIdx], P = getParams(s);
+    $("setSheet").textContent = BULAN[s.m - 1] + " " + s.y;
+    PARAMS.forEach(function (p) {
+      var inp = $(p.input), x = P[p.key];
+      inp.value = x.v === null ? "" : fmtNum(x.v);
+      inp.disabled = x.src === "excel";
+      $(p.src).textContent = x.src === "excel" ? "Dari Excel" : x.src === "web" ? "Diisi di web" : "Belum diisi";
+    });
+    $("settings").hidden = false;
+    $("settings").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  function saveSettings() {
+    var s = state.data.sheets[state.sheetIdx], saved = storeGet(paramKey(s)) || {}, bad = [];
+    PARAMS.forEach(function (p) {
+      var inp = $(p.input); if (inp.disabled) return;
+      var n = parseInput(inp.value);
+      if (n !== null && (isNaN(n) || n < 0)) { bad.push(p.label); return; }
+      saved[p.key] = n;
+    });
+    if (bad.length) { toast("Angka tidak valid: " + bad.join(", ")); return; }
+    memParams[paramKey(s)] = saved;
+    toast(storeSet(paramKey(s), saved) ? "Tersimpan" : "Browser menolak penyimpanan. Isian hanya berlaku sampai halaman ditutup.");
+    $("settings").hidden = true;
+    renderReport();
+    if (!$("viewTable").hidden) renderTable();
+  }
+
+  /* ---------- Teks WhatsApp ---------- */
+  function waText() {
+    var s = state.data.sheets[state.sheetIdx], R = compute(s, state.dayIdx);
+    function d(f, now, before) {
+      if (now === null || before === null || before === undefined) return "";
+      var diff = now - before; if (Math.abs(diff) < 1e-9) return " (tetap)";
+      return " (" + (diff > 0 ? "+" : "-") + (f.unit === "n" ? fmtNum(Math.abs(diff)) : fmtShort(Math.abs(diff))) + ")";
+    }
+    function blk(title, b) {
+      var out = ["*" + title + "*", "Hari ini: " + rp(b.today), "Total bulan ini: " + rp(b.cum)];
+      if (b.target !== null) {
+        out.push("Target s.d. hari ini: " + rp(b.tgtToDate) + " (" + pct(b.ach) + ")");
+        out.push("Target sebulan: " + rp(b.target) + " (" + pct(b.achMonth) + ")");
+        if (b.remain > 0 && b.left > 0) out.push("Perlu per hari: " + rp(b.needPerDay) + " (" + b.left + " hari lagi)");
+      }
+      return out.join("\n");
+    }
+    var pv = R.prev ? R.prev.v : {};
+    var lines = ["*LAPORAN DAILY PNJ*", longDate(R.day), "", blk("Penjualan", R.jual), "", blk("Penerimaan Piutang", R.terima), "",
+      "*Piutang*", "Sisa piutang: " + rp(R.day.v.piutang) + d(FIELD.piutang, R.day.v.piutang, pv.piutang),
+      "AR Days: " + (R.arDays === null ? "–" : fmtNum(R.arDays, 1) + " hari"), "",
+      "*Stock*"].concat(SECTIONS.stock.map(function (k) { return FIELD[k].label + ": " + val(FIELD[k], R.day.v[k]) + d(FIELD[k], R.day.v[k], pv[k]); }))
+      .concat(["", "*Hutang & Klaim*"]).concat(SECTIONS.hutang.map(function (k) { return FIELD[k].label + ": " + val(FIELD[k], R.day.v[k]) + d(FIELD[k], R.day.v[k], pv[k]); }))
+      .concat(["", "*Nota*"]).concat(SECTIONS.nota.map(function (k) { return FIELD[k].label + ": " + val(FIELD[k], R.day.v[k]) + d(FIELD[k], R.day.v[k], pv[k]); }));
+    if (R.prev) lines.push("", "_Angka dalam kurung: perubahan dibanding " + shortDate(R.prev) + "_");
+    return lines.join("\n");
+  }
+  function copyText(t) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t);
+    return new Promise(function (res, rej) {
+      var ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy") ? res() : rej(new Error("copy gagal")); } catch (e) { rej(e); } finally { ta.remove(); }
+    });
+  }
+
+  /* ---------- Gambar ---------- */
+  function fileBase() { var d = state.data.sheets[state.sheetIdx].days[state.dayIdx]; return "Laporan-Daily-" + d.y + "-" + String(d.m).padStart(2, "0") + "-" + String(d.d).padStart(2, "0"); }
+  function renderImage() {
+    if (typeof html2canvas !== "function") return Promise.reject(new Error("Pustaka gambar gagal dimuat"));
+    var el = $("report");
+    var w = Math.max(el.offsetWidth, 900);
+    return html2canvas(el, { scale: 2, backgroundColor: "#FFFFFF", useCORS: true, windowWidth: w, width: el.offsetWidth, logging: DEBUG })
+      .then(function (canvas) { return new Promise(function (res, rej) { canvas.toBlob(function (b) { b ? res(b) : rej(new Error("Gagal membuat gambar")); }, "image/png"); }); });
+  }
+  function download(blob, name) {
+    var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1500);
+  }
+  function busy(btn, on) { btn.disabled = on; }
+
+  /* ---------- Toast ---------- */
+  var toastTimer = null;
+  function toast(msg) {
+    var t = document.querySelector(".toast");
+    if (!t) { t = document.createElement("div"); t.className = "toast"; t.setAttribute("role", "status"); document.body.appendChild(t); }
+    t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, 2800);
+  }
+
+  /* ---------- Import ---------- */
+  function showImportError(msg) { var e = $("importErr"); e.textContent = msg; e.hidden = false; }
+  function handleFile(file) {
+    $("importErr").hidden = true;
+    if (!file) return;
+    if (!/\.(xlsx|xlsm|xls)$/i.test(file.name)) { showImportError("File harus Excel (.xlsx). File yang dipilih: " + file.name); return; }
+    if (file.size > 25 * 1024 * 1024) { showImportError("File terlalu besar (maksimal 25 MB)."); return; }
+    if (typeof XLSX === "undefined") { showImportError("Pustaka pembaca Excel gagal dimuat. Muat ulang halaman."); return; }
+    var fr = new FileReader();
+    fr.onerror = function () { showImportError("File tidak bisa dibaca. Pastikan file tidak sedang dikunci."); };
+    fr.onload = function () {
+      var sheets;
+      try { sheets = parseWorkbook(new Uint8Array(fr.result)); }
+      catch (e) { log(e); showImportError("File tidak bisa dibuka sebagai Excel. Kalau file diberi password, buka di Excel lalu simpan tanpa password."); return; }
+      if (!sheets.length) { showImportError("Tidak ada sheet berformat Laporan Daily. Pastikan ada kolom Tanggal, PENJUALAN, dan PENERIMAAN PIUTANG."); return; }
+      state.data = { fileName: file.name, importedAt: Date.now(), sheets: sheets };
+      state.sheetIdx = sheets.length - 1;
+      for (var i = sheets.length - 1; i >= 0; i--) { if (sheets[i].days.some(function (d) { return d.filled; })) { state.sheetIdx = i; break; } }
+      state.dayIdx = lastFilled(sheets[state.sheetIdx]);
+      if (!storeSet(STORE_LAST, state.data)) log("data import tidak disimpan");
+      $("file").value = "";
+      showDashboard();
+      toast("File terbaca: " + sheets.length + " bulan");
+    };
+    fr.readAsArrayBuffer(file);
+  }
+
+  /* ---------- Event ---------- */
+  $("file").addEventListener("change", function (e) { handleFile(e.target.files[0]); });
+  var drop = $("drop");
+  ["dragenter", "dragover"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.add("over"); }); });
+  ["dragleave", "drop"].forEach(function (ev) { drop.addEventListener(ev, function (e) { e.preventDefault(); drop.classList.remove("over"); }); });
+  drop.addEventListener("drop", function (e) { if (e.dataTransfer && e.dataTransfer.files[0]) handleFile(e.dataTransfer.files[0]); });
+
+  $("sheetSel").onchange = function () { state.sheetIdx = +this.value; state.dayIdx = lastFilled(state.data.sheets[state.sheetIdx]); $("settings").hidden = true; showDashboard(); };
+  $("dateSel").onchange = function () { state.dayIdx = +this.value; syncDateSel(); renderReport(); if (!$("viewTable").hidden) renderTable(); };
+  $("prevDay").onclick = function () { if (state.dayIdx > 0) { state.dayIdx--; syncDateSel(); renderReport(); } };
+  $("nextDay").onclick = function () { if (state.dayIdx < state.data.sheets[state.sheetIdx].days.length - 1) { state.dayIdx++; syncDateSel(); renderReport(); } };
+  $("btnChange").onclick = function () { $("viewDash").hidden = true; $("viewImport").hidden = false; $("settings").hidden = true; $("file").click(); };
+  $("btnTarget").onclick = function () { if ($("settings").hidden) openSettings(); else $("settings").hidden = true; };
+  $("setCancel").onclick = function () { $("settings").hidden = true; };
+  $("setSave").onclick = saveSettings;
+  $("tabSum").onclick = function () { showTab("sum"); };
+  $("tabTable").onclick = function () { showTab("table"); };
+
+  $("btnWA").onclick = function () {
+    copyText(waText()).then(function () { toast("Teks tersalin. Tempel di WhatsApp."); }, function () { toast("Gagal menyalin. Coba lagi."); });
+  };
+  $("btnImg").onclick = function () {
+    var b = this; busy(b, true);
+    renderImage().then(function (blob) { download(blob, fileBase() + ".png"); toast("Gambar diunduh"); })
+      .catch(function (e) { log(e); toast("Gagal membuat gambar: " + e.message); })
+      .then(function () { busy(b, false); });
+  };
+  $("btnShare").onclick = function () {
+    var b = this; busy(b, true);
+    renderImage().then(function (blob) {
+      var f = new File([blob], fileBase() + ".png", { type: "image/png" });
+      if (navigator.canShare && navigator.canShare({ files: [f] })) {
+        return navigator.share({ files: [f], title: "Laporan Daily", text: "Laporan Daily " + longDate(state.data.sheets[state.sheetIdx].days[state.dayIdx]) })
+          .catch(function (e) { if (e && e.name !== "AbortError") throw e; });
+      }
+      download(blob, f.name); toast("Perangkat ini tidak mendukung bagikan langsung. Gambar diunduh.");
+    }).catch(function (e) { log(e); toast("Gagal membagikan: " + e.message); })
+      .then(function () { busy(b, false); });
+  };
+  $("btnPrint").onclick = function () { window.print(); };
+
+  document.addEventListener("keydown", function (e) {
+    if (!state.data || $("viewDash").hidden || /INPUT|SELECT|TEXTAREA/.test((e.target || {}).tagName || "")) return;
+    if (e.key === "ArrowLeft") $("prevDay").click();
+    if (e.key === "ArrowRight") $("nextDay").click();
+  });
+
+  /* ---------- Muat import terakhir ---------- */
+  var last = storeGet(STORE_LAST);
+  if (last && last.sheets && last.sheets.length) {
+    state.data = last;
+    state.sheetIdx = last.sheets.length - 1;
+    for (var i = last.sheets.length - 1; i >= 0; i--) { if (last.sheets[i].days.some(function (d) { return d.filled; })) { state.sheetIdx = i; break; } }
+    state.dayIdx = lastFilled(last.sheets[state.sheetIdx]);
+    try { showDashboard(); } catch (e) { log("data tersimpan rusak", e); state.data = null; $("viewDash").hidden = true; $("viewImport").hidden = false; }
+  }
+  window.LaporanDaily = { parseWorkbook: parseWorkbook, compute: compute, waText: waText, state: state };
+})();
