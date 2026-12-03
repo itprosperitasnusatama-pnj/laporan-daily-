@@ -44,7 +44,7 @@
     { key: "piutangLalu", label: "Sisa piutang bulan lalu", input: "pPL", src: "sPL" }
   ];
 
-  var state = { data: null, sheetIdx: 0, dayIdx: 0 };
+  var state = { data: null, sheetIdx: 0, dayIdx: 0, mode: "day" };
   var $ = function (id) { return document.getElementById(id); };
 
   /* ---------- Penyimpanan lokal (aman bila diblokir) ---------- */
@@ -226,7 +226,7 @@
     if (p === "down") cls = diff < 0 ? "good" : "bad";
     if (p === "up") cls = diff > 0 ? "good" : "bad";
     var txt = (diff > 0 ? "▲ " : "▼ ") + (f.unit === "n" ? fmtNum(Math.abs(diff)) : fmtShort(Math.abs(diff)));
-    return '<span class="delta ' + cls + '" title="Dibanding ' + esc(shortDate(beforeDay)) + '">' + txt + "</span>";
+    return '<span class="delta ' + cls + '" title="Dibanding ' + esc(beforeDay ? (beforeDay.lbl || shortDate(beforeDay)) : "") + '">' + txt + "</span>";
   }
   var beforeDay = null;
 
@@ -236,31 +236,50 @@
     return '<div class="pct ' + cls + '"><div class="meter"><i style="width:' + Math.min(100, Math.max(2, x * 100)).toFixed(1) + '%"></i></div><b>' + pct(x) + "</b></div>";
   }
 
-  function salesSection(title, icon, b, unitLabel) {
-    var noTarget = b.target === null;
-    var rows = [
-      ["Total bulan ini (s.d. hari ini)", rp(b.cum), rpFull(b.cum)],
-      ["Target s.d. hari ini", noTarget ? '<span class="empty">target belum diisi</span>' : rp(b.tgtToDate), rpFull(b.tgtToDate)],
-      ["Target sebulan", noTarget ? '<span class="empty">–</span>' : rp(b.target), rpFull(b.target)],
-      ["Pencapaian dari target sebulan", noTarget ? "–" : pct(b.achMonth), ""],
-      ["Rata-rata per hari", rp(b.avg), rpFull(b.avg)]
-    ];
+  function row(label, value, full, delta) {
+    return "<tr><td>" + label + '</td><td class="n"' + (full ? ' title="' + full + '"' : "") + ">" + value + '</td><td class="d">' + (delta || "") + "</td></tr>";
+  }
+  function noVal(t) { return '<span class="empty">' + (t || "–") + "</span>"; }
+
+  /* Blok penjualan / penerimaan. mode "day" atau "month". */
+  function salesSection(title, icon, b, mode, label, extraRows) {
+    var noTarget = b.target === null, rows = [];
+    var big, cap, barTitle, bar;
+    if (mode === "day") {
+      big = b.today === null ? noVal("belum diisi") : rp(b.today);
+      cap = label + (b.achToday !== null ? " · " + pct(b.achToday) + " dari target harian" : "");
+      barTitle = "Realisasi vs target s.d. hari ini";
+      bar = noTarget ? null : b.ach;
+      rows.push(row("Total bulan ini", rp(b.cum), rpFull(b.cum)));
+      rows.push(row("Target s.d. hari ini", noTarget ? noVal("target belum diisi") : rp(b.tgtToDate), rpFull(b.tgtToDate)));
+      rows.push(row("Target sebulan", noTarget ? noVal() : rp(b.target) + " · " + pct(b.achMonth), rpFull(b.target)));
+      rows.push(row("Rata-rata per hari", rp(b.avg), rpFull(b.avg)));
+    } else {
+      big = rp(b.cum);
+      cap = label;
+      barTitle = "Pencapaian dari target sebulan";
+      bar = noTarget ? null : b.achMonth;
+      rows.push(row("Target sebulan", noTarget ? noVal("target belum diisi") : rp(b.target), rpFull(b.target)));
+      rows.push(row("Target s.d. tanggal data", noTarget ? noVal() : rp(b.tgtToDate) + " · " + pct(b.ach), rpFull(b.tgtToDate)));
+      rows.push(row("Rata-rata per hari", rp(b.avg), rpFull(b.avg)));
+      (extraRows || []).forEach(function (r) { rows.push(r); });
+    }
     if (!noTarget) {
-      rows.push(["Sisa target", b.remain <= 0 ? '<span style="color:var(--ok)">Tercapai</span>' : rp(b.remain), b.remain > 0 ? rpFull(b.remain) : ""]);
-      if (b.remain > 0 && b.left > 0) rows.push(["Perlu per hari (" + b.left + " hari lagi)", rp(b.needPerDay), rpFull(b.needPerDay)]);
+      rows.push(row("Sisa target", b.remain <= 0 ? '<span style="color:var(--ok)">Tercapai</span>' : rp(b.remain), b.remain > 0 ? rpFull(b.remain) : ""));
+      if (b.remain > 0 && b.left > 0) rows.push(row("Perlu per hari (" + b.left + " hari lagi)", rp(b.needPerDay), rpFull(b.needPerDay)));
     }
     return '<section class="sec"><h3>' + icon + esc(title) + "</h3>" +
-      '<div class="big"><span class="val" title="' + rpFull(b.today) + '">' + (b.today === null ? '<span class="empty" style="font-size:20px">belum diisi</span>' : rp(b.today)) + '</span><span class="cap">' + unitLabel + (b.achToday !== null ? " · " + pct(b.achToday) + " dari target harian" : "") + "</span></div>" +
-      '<div class="muted" style="font-size:12.5px;margin-top:8px">Realisasi vs target (kumulatif)</div>' + pctBar(noTarget ? null : b.ach) +
-      '<table class="kv">' + rows.map(function (r) { return "<tr><td>" + r[0] + '</td><td class="n"' + (r[2] ? ' title="' + r[2] + '"' : "") + ">" + r[1] + "</td></tr>"; }).join("") + "</table></section>";
+      '<div class="big"><span class="val">' + big + '</span><span class="cap">' + cap + "</span></div>" +
+      '<div class="bartitle">' + barTitle + "</div>" + pctBar(bar) +
+      '<table class="kv">' + rows.join("") + "</table></section>";
   }
 
-  function listSection(title, icon, keys, R, extra) {
+  function listSection(title, icon, keys, cur, base, labels) {
     var rows = keys.map(function (k) {
-      var f = FIELD[k], now = R.day.v[k], before = R.prev ? R.prev.v[k] : null;
-      return "<tr><td>" + esc(f.label) + '</td><td class="n" title="' + (f.unit === "rp" ? rpFull(now) : "") + '">' + (now === null ? '<span class="empty">–</span>' : val(f, now)) + '</td><td class="d">' + deltaHtml(f, now, before) + "</td></tr>";
+      var f = FIELD[k], now = cur[k], before = base ? base[k] : null;
+      return row(esc((labels && labels[k]) || f.label), now === null || now === undefined ? noVal() : val(f, now), f.unit === "rp" ? rpFull(now) : "", deltaHtml(f, now, before));
     }).join("");
-    return '<section class="sec"><h3>' + icon + esc(title) + '</h3><table class="kv">' + (extra || "") + rows + "</table></section>";
+    return '<section class="sec"><h3>' + icon + esc(title) + '</h3><table class="kv">' + rows + "</table></section>";
   }
 
   function chartSvg(s, idx, key, target) {
@@ -306,37 +325,101 @@
     chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/></svg>'
   };
 
+  function filledIdx(s) { var out = []; s.days.forEach(function (d, i) { if (d.filled) out.push(i); }); return out; }
+
+  function arRow(P, now, before) {
+    var jl = P.jualLalu.v;
+    var a = now !== null && now !== undefined && jl ? now / jl * 30 : null;
+    var b = before !== null && before !== undefined && jl ? before / jl * 30 : null;
+    var d = a !== null && b !== null ? deltaHtml({ unit: "n" }, Math.round(a * 10) / 10, Math.round(b * 10) / 10, "down").replace(/(▲|▼) ([\d.,]+)/, "$1 $2 hr") : "";
+    return row("AR Days", a === null ? noVal(jl ? "–" : "isi penjualan bln lalu") : fmtNum(a, 1) + " hari", "", d);
+  }
+
+  function chartBlock(title, s, idx, key, target) {
+    return '<section class="sec chartsec"><h3>' + IC.chart + esc(title) + '</h3><div class="chart">' + chartSvg(s, idx, key, target) +
+      '</div><div class="legend"><span><i></i>Realisasi kumulatif</span>' + (target ? '<span><svg viewBox="0 0 16 4" aria-hidden="true"><line x1="0" y1="2" x2="16" y2="2" stroke="#8A9AA5" stroke-width="2" stroke-dasharray="4 3"/></svg>Target</span>' : "") + '<span><i class="bar"></i>Harian</span></div></section>';
+  }
+
   function renderReport() {
-    var s = state.data.sheets[state.sheetIdx], idx = state.dayIdx, R = compute(s, idx);
-    beforeDay = R.prev;
-    var prevTxt = R.prev ? "Perubahan dibanding " + shortDate(R.prev) : "Belum ada hari sebelumnya untuk dibandingkan";
-    var arRow = "<tr><td>AR Days</td><td class=\"n\">" + (R.arDays === null ? '<span class="empty">' + (R.P.jualLalu.v ? "–" : "isi penjualan bln lalu") + "</span>" : fmtNum(R.arDays, 1) + " hari") + '</td><td class="d">' +
-      (R.arDays !== null && R.arPrev !== null ? deltaHtml({ unit: "n" }, Math.round(R.arDays * 10) / 10, Math.round(R.arPrev * 10) / 10, "down").replace(/(▲|▼) ([\d.,]+)/, "$1 $2 hr") : "") + "</td></tr>";
-    var html =
-      '<header class="rhead"><img src="logo-mark.png" alt="" width="40" height="50"><div><h2>Laporan Daily</h2><div class="sub">' + esc(longDate(R.day)) + '</div></div><div class="day">Hari ke<b>' + R.day.d + "/" + s.dim + "</b></div></header>" +
-      '<div class="rbody">' +
-      salesSection("Penjualan", IC.jual, R.jual, "penjualan hari ini") +
-      salesSection("Penerimaan piutang", IC.terima, R.terima, "diterima hari ini") +
-      '<section class="sec"><h3>' + IC.piutang + 'Piutang</h3><table class="kv">' +
-      "<tr><td>Sisa piutang</td><td class=\"n\" title=\"" + rpFull(R.day.v.piutang) + "\">" + (R.day.v.piutang === null ? '<span class="empty">–</span>' : rp(R.day.v.piutang)) + '</td><td class="d">' + deltaHtml(FIELD.piutang, R.day.v.piutang, R.prev ? R.prev.v.piutang : null) + "</td></tr>" +
-      arRow +
-      "<tr><td>Sisa piutang bulan lalu</td><td class=\"n\">" + rp(R.P.piutangLalu.v) + '</td><td class="d"></td></tr>' +
-      "<tr><td>Penjualan bulan lalu</td><td class=\"n\">" + rp(R.P.jualLalu.v) + '</td><td class="d"></td></tr>' +
-      "</table></section>" +
-      listSection("Nota", IC.nota, SECTIONS.nota, R) +
-      listSection("Stock", IC.stock, SECTIONS.stock, R) +
-      listSection("Hutang & klaim", IC.hutang, SECTIONS.hutang, R) +
-      '<section class="sec"><h3>' + IC.chart + 'Penjualan kumulatif</h3><div class="chart">' + chartSvg(s, idx, "jual", R.jual.target) + '</div><div class="legend"><span><i></i>Realisasi kumulatif</span>' + (R.jual.target ? '<span><i class="t"></i>Target</span>' : "") + '<span><i class="bar"></i>Harian</span></div></section>' +
-      '<section class="sec"><h3>' + IC.chart + 'Penerimaan piutang kumulatif</h3><div class="chart">' + chartSvg(s, idx, "terima", R.terima.target) + '</div><div class="legend"><span><i></i>Realisasi kumulatif</span>' + (R.terima.target ? '<span><i class="t"></i>Target</span>' : "") + '<span><i class="bar"></i>Harian</span></div></section>' +
-      "</div>" +
-      '<div class="rfoot">' + esc(prevTxt) + ". Target harian = target sebulan ÷ " + s.dim + " hari. AR Days = sisa piutang ÷ penjualan bulan lalu × 30.</div>";
+    var s = state.data.sheets[state.sheetIdx];
+    var html, R, foot;
+    if (state.mode === "month") {
+      var fi = filledIdx(s), last = fi.length ? fi[fi.length - 1] : 0, first = fi.length ? fi[0] : 0;
+      R = compute(s, last);
+      var firstDay = s.days[first], cur = {}, base = s.days[first].v;
+      FIELDS.forEach(function (f) { cur[f.key] = R.day.v[f.key]; });
+      var cair = 0, anyCair = false;
+      fi.forEach(function (i) { var v = s.days[i].v.cair; if (v !== null) { cair += v; anyCair = true; } });
+      cur.cair = anyCair ? cair : null;
+      var baseCmp = fi.length > 1 ? base : null;
+      beforeDay = firstDay;
+      function bestWorst(key) {
+        var hi = null, lo = null;
+        fi.forEach(function (i) { var d = s.days[i], v = d.v[key]; if (v === null) return; if (!hi || v > hi.v[key]) hi = d; if (!lo || v < lo.v[key]) lo = d; });
+        return hi ? [row("Hari tertinggi (" + hi.d + " " + BLN[hi.m - 1] + ")", rp(hi.v[key]), rpFull(hi.v[key])), row("Hari terendah (" + lo.d + " " + BLN[lo.m - 1] + ")", rp(lo.v[key]), rpFull(lo.v[key]))] : [];
+      }
+      var piutBase = R.P.piutangLalu.v !== null ? R.P.piutangLalu.v : (baseCmp ? baseCmp.piutang : null);
+      var piutBaseLbl = R.P.piutangLalu.v !== null ? "akhir bulan lalu" : shortDate(firstDay);
+      var savedBefore = beforeDay;
+      beforeDay = R.P.piutangLalu.v !== null ? { d: 0, m: s.m, y: s.y, lbl: "akhir bulan lalu" } : firstDay;
+      var piutRow = row("Sisa piutang akhir", cur.piutang === null ? noVal() : rp(cur.piutang), rpFull(cur.piutang), deltaHtml(FIELD.piutang, cur.piutang, piutBase));
+      beforeDay = savedBefore;
+      html =
+        '<header class="rhead"><img src="logo-mark.png" alt="" width="40" height="50"><div><h2>Laporan Bulanan · ' + esc(BULAN[s.m - 1] + " " + s.y) + '</h2><div class="sub">Data s.d. ' + esc(longDate(R.day)) + '</div></div><div class="day">Hari terisi<b>' + fi.length + "/" + s.dim + "</b></div></header>" +
+        '<div class="rbody">' +
+        salesSection("Penjualan", IC.jual, R.jual, "month", "total bulan ini", bestWorst("jual")) +
+        salesSection("Penerimaan piutang", IC.terima, R.terima, "month", "total diterima bulan ini", bestWorst("terima")) +
+        '<div class="stack"><section class="sec"><h3>' + IC.piutang + 'Piutang</h3><table class="kv">' + piutRow + arRow(R.P, cur.piutang, null) +
+        row("Sisa piutang bulan lalu", rp(R.P.piutangLalu.v), rpFull(R.P.piutangLalu.v)) + row("Penjualan bulan lalu", rp(R.P.jualLalu.v), rpFull(R.P.jualLalu.v)) + "</table></section>" +
+        listSection("Nota (posisi akhir)", IC.nota, SECTIONS.nota, cur, baseCmp) + "</div>" +
+        '<div class="stack">' + listSection("Stock (posisi akhir)", IC.stock, SECTIONS.stock, cur, baseCmp) +
+        listSection("Hutang & klaim (posisi akhir)", IC.hutang, SECTIONS.hutang, cur, baseCmp, { cair: "Pencairan klaiman (total bulan)" }) + "</div>" +
+        chartBlock("Penjualan kumulatif", s, last, "jual", R.jual.target) +
+        chartBlock("Penerimaan piutang kumulatif", s, last, "terima", R.terima.target) +
+        "</div>";
+      foot = (baseCmp ? "Perubahan dibanding awal data " + shortDate(firstDay) + " (sisa piutang dibanding " + piutBaseLbl + ")" : "Baru satu hari terisi, belum ada pembanding") + ".";
+    } else {
+      R = compute(s, state.dayIdx);
+      beforeDay = R.prev;
+      var pv = R.prev ? R.prev.v : null;
+      html =
+        '<header class="rhead"><img src="logo-mark.png" alt="" width="40" height="50"><div><h2>Laporan Harian</h2><div class="sub">' + esc(longDate(R.day)) + '</div></div><div class="day">Hari ke<b>' + R.day.d + "/" + s.dim + "</b></div></header>" +
+        '<div class="rbody">' +
+        salesSection("Penjualan", IC.jual, R.jual, "day", "penjualan hari ini") +
+        salesSection("Penerimaan piutang", IC.terima, R.terima, "day", "diterima hari ini") +
+        '<div class="stack"><section class="sec"><h3>' + IC.piutang + 'Piutang</h3><table class="kv">' +
+        row("Sisa piutang", R.day.v.piutang === null ? noVal() : rp(R.day.v.piutang), rpFull(R.day.v.piutang), deltaHtml(FIELD.piutang, R.day.v.piutang, pv ? pv.piutang : null)) +
+        arRow(R.P, R.day.v.piutang, pv ? pv.piutang : null) +
+        row("Sisa piutang bulan lalu", rp(R.P.piutangLalu.v), rpFull(R.P.piutangLalu.v)) + row("Penjualan bulan lalu", rp(R.P.jualLalu.v), rpFull(R.P.jualLalu.v)) + "</table></section>" +
+        listSection("Nota", IC.nota, SECTIONS.nota, R.day.v, pv) + "</div>" +
+        '<div class="stack">' + listSection("Stock", IC.stock, SECTIONS.stock, R.day.v, pv) + listSection("Hutang & klaim", IC.hutang, SECTIONS.hutang, R.day.v, pv) + "</div>" +
+        chartBlock("Penjualan kumulatif", s, state.dayIdx, "jual", R.jual.target) +
+        chartBlock("Penerimaan piutang kumulatif", s, state.dayIdx, "terima", R.terima.target) +
+        "</div>";
+      foot = (R.prev ? "Perubahan dibanding " + shortDate(R.prev) : "Belum ada hari sebelumnya untuk dibandingkan") + ".";
+    }
+    html += '<div class="rfoot"><span>' + esc(foot) + " Target harian = target sebulan ÷ " + s.dim + " hari. AR Days = sisa piutang ÷ penjualan bulan lalu × 30.</span><span>PT Prosperitas Nusatama Jaya</span></div>";
     $("report").innerHTML = html;
+    fitReport();
     renderNotice(s, R);
   }
 
+  /* Laporan selalu landscape 1600px, diperkecil agar muat di layar. */
+  var REPORT_W = 1600;
+  function fitReport() {
+    var wrap = $("reportWrap"), rep = $("report");
+    if (!wrap || wrap.offsetParent === null) return;
+    var sc = Math.min(1, wrap.clientWidth / REPORT_W);
+    rep.style.transform = "scale(" + sc + ")";
+    wrap.style.height = Math.ceil(rep.offsetHeight * sc) + "px";
+    wrap.classList.toggle("tiny", sc < 0.6);
+  }
+  window.addEventListener("resize", function () { if (state.data) fitReport(); });
+
   function renderNotice(s, R) {
     var msgs = [];
-    if (!R.day.filled) msgs.push("Tanggal " + shortDate(R.day) + " belum diisi di Excel.");
+    if (state.mode !== "month" && !R.day.filled) msgs.push("Tanggal " + shortDate(R.day) + " belum diisi di Excel.");
+    if (state.mode === "month" && !R.day.filled) msgs.push("Belum ada tanggal yang terisi di bulan ini.");
     var miss = PARAMS.filter(function (p) { return R.P[p.key].v === null; }).map(function (p) { return p.label.toLowerCase(); });
     if (miss.length) msgs.push("Belum ada " + miss.join(", ") + ". Pencapaian target dan AR Days belum bisa dihitung.");
     if (s.missing.length) msgs.push("Kolom tidak ditemukan di Excel: " + s.missing.join(", ") + ".");
@@ -391,7 +474,10 @@
     var ss = $("sheetSel");
     ss.innerHTML = D.sheets.map(function (s, i) { return '<option value="' + i + '">' + esc(BULAN[s.m - 1] + " " + s.y) + " (" + esc(s.name) + ")</option>"; }).join("");
     ss.value = String(state.sheetIdx);
-    $("sheetGrp").hidden = D.sheets.length < 2;
+    $("sheetGrp").hidden = D.sheets.length < 2 && state.mode !== "month";
+    $("dateGrp").hidden = state.mode === "month";
+    $("modeDay").setAttribute("aria-pressed", String(state.mode !== "month"));
+    $("modeMonth").setAttribute("aria-pressed", String(state.mode === "month"));
     syncDateSel();
     renderReport();
     if (!$("viewTable").hidden) renderTable();
@@ -403,7 +489,7 @@
     $("tabTable").setAttribute("aria-selected", String(!sum));
     $("viewSum").hidden = !sum;
     $("viewTable").hidden = sum;
-    if (!sum) renderTable();
+    if (!sum) renderTable(); else fitReport();
   }
 
   /* ---------- Pengaturan target ---------- */
@@ -435,50 +521,23 @@
     if (!$("viewTable").hidden) renderTable();
   }
 
-  /* ---------- Teks WhatsApp ---------- */
-  function waText() {
-    var s = state.data.sheets[state.sheetIdx], R = compute(s, state.dayIdx);
-    function d(f, now, before) {
-      if (now === null || before === null || before === undefined) return "";
-      var diff = now - before; if (Math.abs(diff) < 1e-9) return " (tetap)";
-      return " (" + (diff > 0 ? "+" : "-") + (f.unit === "n" ? fmtNum(Math.abs(diff)) : fmtShort(Math.abs(diff))) + ")";
-    }
-    function blk(title, b) {
-      var out = ["*" + title + "*", "Hari ini: " + rp(b.today), "Total bulan ini: " + rp(b.cum)];
-      if (b.target !== null) {
-        out.push("Target s.d. hari ini: " + rp(b.tgtToDate) + " (" + pct(b.ach) + ")");
-        out.push("Target sebulan: " + rp(b.target) + " (" + pct(b.achMonth) + ")");
-        if (b.remain > 0 && b.left > 0) out.push("Perlu per hari: " + rp(b.needPerDay) + " (" + b.left + " hari lagi)");
-      }
-      return out.join("\n");
-    }
-    var pv = R.prev ? R.prev.v : {};
-    var lines = ["*LAPORAN DAILY PNJ*", longDate(R.day), "", blk("Penjualan", R.jual), "", blk("Penerimaan Piutang", R.terima), "",
-      "*Piutang*", "Sisa piutang: " + rp(R.day.v.piutang) + d(FIELD.piutang, R.day.v.piutang, pv.piutang),
-      "AR Days: " + (R.arDays === null ? "–" : fmtNum(R.arDays, 1) + " hari"), "",
-      "*Stock*"].concat(SECTIONS.stock.map(function (k) { return FIELD[k].label + ": " + val(FIELD[k], R.day.v[k]) + d(FIELD[k], R.day.v[k], pv[k]); }))
-      .concat(["", "*Hutang & Klaim*"]).concat(SECTIONS.hutang.map(function (k) { return FIELD[k].label + ": " + val(FIELD[k], R.day.v[k]) + d(FIELD[k], R.day.v[k], pv[k]); }))
-      .concat(["", "*Nota*"]).concat(SECTIONS.nota.map(function (k) { return FIELD[k].label + ": " + val(FIELD[k], R.day.v[k]) + d(FIELD[k], R.day.v[k], pv[k]); }));
-    if (R.prev) lines.push("", "_Angka dalam kurung: perubahan dibanding " + shortDate(R.prev) + "_");
-    return lines.join("\n");
-  }
-  function copyText(t) {
-    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t);
-    return new Promise(function (res, rej) {
-      var ta = document.createElement("textarea"); ta.value = t; ta.style.position = "fixed"; ta.style.opacity = "0";
-      document.body.appendChild(ta); ta.select();
-      try { document.execCommand("copy") ? res() : rej(new Error("copy gagal")); } catch (e) { rej(e); } finally { ta.remove(); }
-    });
-  }
-
   /* ---------- Gambar ---------- */
-  function fileBase() { var d = state.data.sheets[state.sheetIdx].days[state.dayIdx]; return "Laporan-Daily-" + d.y + "-" + String(d.m).padStart(2, "0") + "-" + String(d.d).padStart(2, "0"); }
+  function fileBase() {
+    var s = state.data.sheets[state.sheetIdx], p2 = function (n) { return String(n).padStart(2, "0"); };
+    if (state.mode === "month") return "Laporan-Bulanan-" + s.y + "-" + p2(s.m);
+    var d = s.days[state.dayIdx]; return "Laporan-Harian-" + d.y + "-" + p2(d.m) + "-" + p2(d.d);
+  }
   function renderImage() {
     if (typeof html2canvas !== "function") return Promise.reject(new Error("Pustaka gambar gagal dimuat"));
-    var el = $("report");
-    var w = Math.max(el.offsetWidth, 900);
-    return html2canvas(el, { scale: 2, backgroundColor: "#FFFFFF", useCORS: true, windowWidth: w, width: el.offsetWidth, logging: DEBUG })
-      .then(function (canvas) { return new Promise(function (res, rej) { canvas.toBlob(function (b) { b ? res(b) : rej(new Error("Gagal membuat gambar")); }, "image/png"); }); });
+    var holder = document.createElement("div");
+    holder.style.cssText = "position:fixed;left:-30000px;top:0;width:" + REPORT_W + "px;background:#fff;z-index:-1";
+    var clone = $("report").cloneNode(true);
+    clone.removeAttribute("id"); clone.style.transform = "none";
+    holder.appendChild(clone); document.body.appendChild(holder);
+    var done = function () { holder.remove(); };
+    return html2canvas(clone, { scale: 1.5, backgroundColor: "#FFFFFF", useCORS: true, width: REPORT_W, windowWidth: REPORT_W, logging: DEBUG })
+      .then(function (canvas) { done(); return new Promise(function (res, rej) { canvas.toBlob(function (b) { b ? res(b) : rej(new Error("Gagal membuat gambar")); }, "image/png"); }); },
+        function (e) { done(); throw e; });
   }
   function download(blob, name) {
     var a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
@@ -553,9 +612,6 @@
   $("tabSum").onclick = function () { showTab("sum"); };
   $("tabTable").onclick = function () { showTab("table"); };
 
-  $("btnWA").onclick = function () {
-    copyText(waText()).then(function () { toast("Teks tersalin. Tempel di WhatsApp."); }, function () { toast("Gagal menyalin. Coba lagi."); });
-  };
   $("btnImg").onclick = function () {
     var b = this; busy(b, true);
     renderImage().then(function (blob) { download(blob, fileBase() + ".png"); toast("Gambar diunduh"); })
@@ -567,7 +623,7 @@
     renderImage().then(function (blob) {
       var f = new File([blob], fileBase() + ".png", { type: "image/png" });
       if (navigator.canShare && navigator.canShare({ files: [f] })) {
-        return navigator.share({ files: [f], title: "Laporan Daily", text: "Laporan Daily " + longDate(state.data.sheets[state.sheetIdx].days[state.dayIdx]) })
+        return navigator.share({ files: [f], title: "Laporan Daily", text: fileBase().replace(/-/g, " ") })
           .catch(function (e) { if (e && e.name !== "AbortError") throw e; });
       }
       download(blob, f.name); toast("Perangkat ini tidak mendukung bagikan langsung. Gambar diunduh.");
@@ -576,6 +632,14 @@
   };
   $("btnPrint").onclick = function () { window.print(); };
   $("btnSample").onclick = loadSample;
+  function setMode(m) {
+    state.mode = m;
+    try { localStorage.setItem("ld.mode", m); } catch (e) { log("mode tidak tersimpan", e); }
+    showDashboard();
+  }
+  $("modeDay").onclick = function () { setMode("day"); };
+  $("modeMonth").onclick = function () { setMode("month"); };
+  $("reportWrap").addEventListener("click", function () { if (this.classList.contains("tiny")) $("btnView").click(); });
   var lastImgUrl = null;
   $("btnView").onclick = function () {
     var b = this; busy(b, true);
@@ -600,6 +664,7 @@
   });
 
   /* ---------- Muat import terakhir ---------- */
+  try { if (localStorage.getItem("ld.mode") === "month") state.mode = "month"; } catch (e) { log(e); }
   var last = storeGet(STORE_LAST);
   if (last && last.sheets && last.sheets.length) {
     state.data = last;
@@ -608,5 +673,5 @@
     state.dayIdx = lastFilled(last.sheets[state.sheetIdx]);
     try { showDashboard(); } catch (e) { log("data tersimpan rusak", e); state.data = null; $("viewDash").hidden = true; $("viewImport").hidden = false; }
   }
-  window.LaporanDaily = { parseWorkbook: parseWorkbook, compute: compute, waText: waText, state: state };
+  window.LaporanDaily = { parseWorkbook: parseWorkbook, compute: compute, state: state };
 })();
