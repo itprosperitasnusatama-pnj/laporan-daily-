@@ -642,7 +642,7 @@
   $("imgClose").onclick = function () { $("imgModal").hidden = true; };
   $("imgModal").addEventListener("click", function (e) { if (e.target === this) this.hidden = true; });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") $("imgModal").hidden = true; });
-  if (window.LD_ARTIFACT) ["btnImg", "tplLink"].forEach(function (id) { $(id).hidden = true; });
+  if (window.LD_ARTIFACT) ["btnImg"].forEach(function (id) { $(id).hidden = true; });
 
   document.addEventListener("keydown", function (e) {
     if (!state.data || $("viewDash").hidden || /INPUT|SELECT|TEXTAREA/.test((e.target || {}).tagName || "")) return;
