@@ -68,6 +68,13 @@ label.lbl{display:block;font-size:13px;font-weight:600;color:var(--muted);margin
 .drop svg{width:40px;height:40px;color:var(--brand)}
 .drop b{display:block;font-size:17px;margin-top:6px;color:var(--brand-ink)}
 .drop input{position:absolute;width:1px;height:1px;opacity:0}
+.importbtns{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
+.sample-tag{display:inline-block;background:var(--warn-soft);color:var(--warn);font-weight:700;font-size:12px;border-radius:6px;padding:1px 8px}
+.modal{position:fixed;inset:0;z-index:60;background:rgba(20,33,44,.55);display:flex;align-items:flex-start;justify-content:center;padding:calc(16px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) calc(16px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));overflow-y:auto}
+.modal-box{background:var(--surface);border-radius:16px;padding:16px;max-width:900px;width:100%}
+.modal-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:6px}
+.modal-img{margin-top:10px;border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.modal-img img{display:block;width:100%;height:auto}
 .privacy{font-size:13px;color:var(--muted);margin-top:14px}
 .err{background:var(--err-soft);color:var(--err);border-radius:10px;padding:10px 14px;margin-top:14px;font-size:14px;text-align:left}
 
@@ -201,7 +208,10 @@ footer{padding:20px 0 calc(20px + env(safe-area-inset-bottom,0px));font-size:12p
       <span class="muted">LAPORAN DAILY 2026.xlsx</span>
       <input type="file" id="file" accept=".xlsx,.xlsm,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">
     </label>
-    <a class="btn ghost small" href="template/LAPORAN-DAILY-template.xlsx" download>Unduh template Excel (rumus sudah benar)</a>
+    <div class="importbtns">
+      <button class="btn ghost small" id="btnSample" type="button">Coba dengan data contoh</button>
+      <a class="btn ghost small" id="tplLink" href="template/LAPORAN-DAILY-template.xlsx" download>Unduh template Excel (rumus sudah benar)</a>
+    </div>
     <div id="importErr" class="err" hidden></div>
     <p class="privacy">File diproses di perangkat ini saja. Isinya tidak diunggah ke server mana pun.</p>
   </section>
@@ -253,6 +263,7 @@ footer{padding:20px 0 calc(20px + env(safe-area-inset-bottom,0px));font-size:12p
       <article id="report" class="report"></article>
       <div class="actions">
         <button class="btn" id="btnWA" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>Salin teks WhatsApp</button>
+        <button class="btn ghost" id="btnView" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>Lihat gambar</button>
         <button class="btn ghost" id="btnShare" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="m16 6-4-4-4 4"/><path d="M12 2v13"/></svg>Bagikan gambar</button>
         <button class="btn ghost" id="btnImg" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Unduh gambar</button>
         <button class="btn ghost" id="btnPrint" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>Cetak / PDF</button>
@@ -265,6 +276,14 @@ footer{padding:20px 0 calc(20px + env(safe-area-inset-bottom,0px));font-size:12p
     </div>
   </section>
 </main>
+
+<div id="imgModal" class="modal" hidden role="dialog" aria-modal="true" aria-labelledby="imgTitle">
+  <div class="modal-box">
+    <div class="modal-head"><b id="imgTitle">Gambar laporan</b><button class="btn ghost small" id="imgClose" type="button">Tutup</button></div>
+    <p class="muted" style="font-size:13px">Tekan lama gambar (HP) atau klik kanan (laptop) lalu pilih simpan atau salin, kemudian kirim ke WhatsApp.</p>
+    <div class="modal-img"><img id="imgOut" alt="Ringkasan Laporan Daily"></div>
+  </div>
+</div>
 
 <footer>Help Desk IT · PT Prosperitas Nusatama Jaya</footer>
 

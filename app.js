@@ -386,7 +386,7 @@
     var D = state.data;
     $("viewImport").hidden = true;
     $("viewDash").hidden = false;
-    $("fileName").textContent = D.fileName;
+    $("fileName").innerHTML = esc(D.fileName) + (D.sample ? ' <span class="sample-tag">CONTOH, bukan data asli</span>' : "");
     $("fileTime").textContent = "Diimport " + new Date(D.importedAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
     var ss = $("sheetSel");
     ss.innerHTML = D.sheets.map(function (s, i) { return '<option value="' + i + '">' + esc(BULAN[s.m - 1] + " " + s.y) + " (" + esc(s.name) + ")</option>"; }).join("");
@@ -502,24 +502,37 @@
     if (!file) return;
     if (!/\.(xlsx|xlsm|xls)$/i.test(file.name)) { showImportError("File harus Excel (.xlsx). File yang dipilih: " + file.name); return; }
     if (file.size > 25 * 1024 * 1024) { showImportError("File terlalu besar (maksimal 25 MB)."); return; }
-    if (typeof XLSX === "undefined") { showImportError("Pustaka pembaca Excel gagal dimuat. Muat ulang halaman."); return; }
     var fr = new FileReader();
     fr.onerror = function () { showImportError("File tidak bisa dibaca. Pastikan file tidak sedang dikunci."); };
-    fr.onload = function () {
-      var sheets;
-      try { sheets = parseWorkbook(new Uint8Array(fr.result)); }
-      catch (e) { log(e); showImportError("File tidak bisa dibuka sebagai Excel. Kalau file diberi password, buka di Excel lalu simpan tanpa password."); return; }
-      if (!sheets.length) { showImportError("Tidak ada sheet berformat Laporan Daily. Pastikan ada kolom Tanggal, PENJUALAN, dan PENERIMAAN PIUTANG."); return; }
-      state.data = { fileName: file.name, importedAt: Date.now(), sheets: sheets };
-      state.sheetIdx = sheets.length - 1;
-      for (var i = sheets.length - 1; i >= 0; i--) { if (sheets[i].days.some(function (d) { return d.filled; })) { state.sheetIdx = i; break; } }
-      state.dayIdx = lastFilled(sheets[state.sheetIdx]);
-      if (!storeSet(STORE_LAST, state.data)) log("data import tidak disimpan");
-      $("file").value = "";
-      showDashboard();
-      toast("File terbaca: " + sheets.length + " bulan");
-    };
+    fr.onload = function () { processBuffer(new Uint8Array(fr.result), file.name, false); };
     fr.readAsArrayBuffer(file);
+  }
+  function processBuffer(buf, name, sample) {
+    if (typeof XLSX === "undefined") { showImportError("Pustaka pembaca Excel gagal dimuat. Periksa koneksi internet lalu muat ulang halaman."); return; }
+    var sheets;
+    try { sheets = parseWorkbook(buf); }
+    catch (e) { log(e); showImportError("File tidak bisa dibuka sebagai Excel. Kalau file diberi password, buka di Excel lalu simpan tanpa password."); return; }
+    if (!sheets.length) { showImportError("Tidak ada sheet berformat Laporan Daily. Pastikan ada kolom Tanggal, PENJUALAN, dan PENERIMAAN PIUTANG."); return; }
+    state.data = { fileName: name, importedAt: Date.now(), sheets: sheets, sample: !!sample };
+    state.sheetIdx = sheets.length - 1;
+    for (var i = sheets.length - 1; i >= 0; i--) { if (sheets[i].days.some(function (d) { return d.filled; })) { state.sheetIdx = i; break; } }
+    state.dayIdx = lastFilled(sheets[state.sheetIdx]);
+    if (!sample && !storeSet(STORE_LAST, state.data)) log("data import tidak disimpan");
+    $("file").value = "";
+    showDashboard();
+    toast(sample ? "Data contoh dimuat" : "File terbaca: " + sheets.length + " bulan");
+  }
+  function loadSample() {
+    $("importErr").hidden = true;
+    if (window.LD_SAMPLE_B64) {
+      var bin = atob(window.LD_SAMPLE_B64), u = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      processBuffer(u, "Data contoh", true);
+      return;
+    }
+    fetch("contoh/contoh-laporan-daily.xlsx").then(function (r) { if (!r.ok) throw new Error("HTTP " + r.status); return r.arrayBuffer(); })
+      .then(function (b) { processBuffer(new Uint8Array(b), "Data contoh", true); })
+      .catch(function (e) { log(e); showImportError("Data contoh tidak bisa dimuat."); });
   }
 
   /* ---------- Event ---------- */
@@ -562,6 +575,23 @@
       .then(function () { busy(b, false); });
   };
   $("btnPrint").onclick = function () { window.print(); };
+  $("btnSample").onclick = loadSample;
+  var lastImgUrl = null;
+  $("btnView").onclick = function () {
+    var b = this; busy(b, true);
+    renderImage().then(function (blob) {
+      if (lastImgUrl) URL.revokeObjectURL(lastImgUrl);
+      lastImgUrl = URL.createObjectURL(blob);
+      $("imgOut").src = lastImgUrl;
+      $("imgModal").hidden = false;
+      $("imgClose").focus();
+    }).catch(function (e) { log(e); toast("Gagal membuat gambar: " + e.message); })
+      .then(function () { busy(b, false); });
+  };
+  $("imgClose").onclick = function () { $("imgModal").hidden = true; };
+  $("imgModal").addEventListener("click", function (e) { if (e.target === this) this.hidden = true; });
+  document.addEventListener("keydown", function (e) { if (e.key === "Escape") $("imgModal").hidden = true; });
+  if (window.LD_ARTIFACT) ["btnShare", "btnImg", "btnPrint", "tplLink"].forEach(function (id) { $(id).hidden = true; });
 
   document.addEventListener("keydown", function (e) {
     if (!state.data || $("viewDash").hidden || /INPUT|SELECT|TEXTAREA/.test((e.target || {}).tagName || "")) return;
