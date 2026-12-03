@@ -1,5 +1,7 @@
 # Laporan Daily
 
+Live: https://itprosperitasnusatama-pnj.github.io/laporan-daily-/
+
 Web ringkasan laporan harian untuk atasan. Accounting meng-import file Excel **LAPORAN DAILY**, lalu web langsung membuat ringkasan per tanggal: penjualan, penerimaan piutang, sisa piutang, AR Days, stock, hutang & klaim, dan nota, lengkap dengan pencapaian target dan perubahan dibanding hari sebelumnya.
 
 - Semua proses di browser. File Excel **tidak diunggah** ke server mana pun.
