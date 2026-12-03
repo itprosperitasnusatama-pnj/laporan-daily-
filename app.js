@@ -618,19 +618,6 @@
       .catch(function (e) { log(e); toast("Gagal membuat gambar: " + e.message); })
       .then(function () { busy(b, false); });
   };
-  $("btnShare").onclick = function () {
-    var b = this; busy(b, true);
-    renderImage().then(function (blob) {
-      var f = new File([blob], fileBase() + ".png", { type: "image/png" });
-      if (navigator.canShare && navigator.canShare({ files: [f] })) {
-        return navigator.share({ files: [f], title: "Laporan Daily", text: fileBase().replace(/-/g, " ") })
-          .catch(function (e) { if (e && e.name !== "AbortError") throw e; });
-      }
-      download(blob, f.name); toast("Perangkat ini tidak mendukung bagikan langsung. Gambar diunduh.");
-    }).catch(function (e) { log(e); toast("Gagal membagikan: " + e.message); })
-      .then(function () { busy(b, false); });
-  };
-  $("btnPrint").onclick = function () { window.print(); };
   $("btnSample").onclick = loadSample;
   function setMode(m) {
     state.mode = m;
@@ -655,7 +642,7 @@
   $("imgClose").onclick = function () { $("imgModal").hidden = true; };
   $("imgModal").addEventListener("click", function (e) { if (e.target === this) this.hidden = true; });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") $("imgModal").hidden = true; });
-  if (window.LD_ARTIFACT) ["btnShare", "btnImg", "btnPrint", "tplLink"].forEach(function (id) { $(id).hidden = true; });
+  if (window.LD_ARTIFACT) ["btnImg", "tplLink"].forEach(function (id) { $(id).hidden = true; });
 
   document.addEventListener("keydown", function (e) {
     if (!state.data || $("viewDash").hidden || /INPUT|SELECT|TEXTAREA/.test((e.target || {}).tagName || "")) return;
