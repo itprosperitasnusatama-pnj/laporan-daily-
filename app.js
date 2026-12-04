@@ -558,6 +558,108 @@
   }
   function busy(btn, on) { btn.disabled = on; }
 
+  /* ---------- Excel ---------- */
+  /* Sheet bulan memakai format LAPORAN DAILY (rumus yang sudah diperbaiki) sehingga bisa di-import lagi.
+     Sheet "Ringkasan" berisi angka laporan yang sedang tampil (harian atau bulanan). */
+  var XCOL = { jual: "C", terima: "F", piutang: "I", dry: "K", frozen: "L", rdry: "M", rfrozen: "N", bs: "O", sklaim: "P", hutang: "Q", rbeli: "R", klaiman: "S", cair: "T", notaKirim: "U", notaBalik: "V" };
+  var XHEAD = { jual: "PENJUALAN", terima: "PENERIMAAN PIUTANG", piutang: "SISA PIUTANG", dry: "SISA STOCK DRY", frozen: "SISA STOCK FROZEN", rdry: "SISA STOCK RETUR DRY", rfrozen: "SISA STOCK RETUR FROZEN", bs: "SISA STOCK BS", sklaim: "SISA STOCK KLAIM", hutang: "SISA HUTANG", rbeli: "SISA RETUR PEMBELIAN", klaiman: "SISA KLAIMAN", cair: "PENCAIRAN KLAIMAN", notaKirim: "NOTA YANG BELUM TERKIRIM", notaBalik: "NOTA YANG BELUM BALIK" };
+  var FMT_RP = "#,##0", FMT_PCT = "0%", FMT_DAY = "0.0";
+  function xNum(v, z) { return { t: "n", v: v, z: z || FMT_RP }; }
+  function xStr(v) { return { t: "s", v: String(v) }; }
+  function xF(f, v, z) { return v === null || v === undefined || !isFinite(v) ? { t: "s", v: "", f: f } : { t: "n", v: v, f: f, z: z || FMT_RP }; }
+
+  function monthSheet(s) {
+    var P = getParams(s), ws = {}, put = function (a, c) { ws[a] = c; };
+    put("B1", xStr("Tanggal")); put("C1", xStr("PENJUALAN")); put("F1", xStr("PIUTANG")); put("K1", xStr("STOCK"));
+    put("Q1", xStr("HUTANG")); put("S1", xStr("KLAIM")); put("U1", xStr("TOTAL NOTA"));
+    Object.keys(XHEAD).forEach(function (k) { put(XCOL[k] + "2", xStr(XHEAD[k])); });
+    put("D2", xStr("TARGET PENJUALAN (s.d. hari ini)")); put("E2", xStr("REALISASI VS TARGET (kumulatif)"));
+    put("G2", xStr("TARGET PENERIMAAN PIUTANG (s.d. hari ini)")); put("H2", xStr("REALISASI VS TARGET (kumulatif)")); put("J2", xStr("AR Days"));
+    put("B4", xStr("Target Bulan Ini")); put("B5", xStr("Data Bulan Lalu"));
+    var tj = P.targetJual.v, tt = P.targetTerima.v, jl = P.jualLalu.v, pl = P.piutangLalu.v;
+    if (tj !== null) put("D4", xNum(tj)); if (tt !== null) put("G4", xNum(tt));
+    if (jl !== null) put("C5", xNum(jl)); if (pl !== null) put("I5", xNum(pl));
+    var cj = 0, ct = 0, first = 6;
+    s.days.forEach(function (d, i) {
+      var r = first + i, v = d.v;
+      put("A" + r, xF('IF(B' + r + '="","",DAY(B' + r + '))', d.d, "0"));
+      put("B" + r, { t: "n", v: (Date.UTC(d.y, d.m - 1, d.d) / 86400000) + 25569, z: "dd-mmm-yy" });
+      FIELDS.forEach(function (f) { if (v[f.key] !== null) put(XCOL[f.key] + r, xNum(v[f.key], f.unit === "n" ? "#,##0" : FMT_RP)); });
+      cj += v.jual || 0; ct += v.terima || 0;
+      var tjd = v.jual !== null && tj !== null ? tj / s.dim * d.d : null, ttd = v.terima !== null && tt !== null ? tt / s.dim * d.d : null;
+      put("D" + r, xF('IF(OR(C' + r + '="",$D$4=""),"",$D$4/DAY(EOMONTH(B' + r + ',0))*A' + r + ')', tjd));
+      put("E" + r, xF('IF(OR(D' + r + '="",D' + r + '=0),"",SUM(C$' + first + ':C' + r + ')/D' + r + ')', tjd ? cj / tjd : null, FMT_PCT));
+      put("G" + r, xF('IF(OR(F' + r + '="",$G$4=""),"",$G$4/DAY(EOMONTH(B' + r + ',0))*A' + r + ')', ttd));
+      put("H" + r, xF('IF(OR(G' + r + '="",G' + r + '=0),"",SUM(F$' + first + ':F' + r + ')/G' + r + ')', ttd ? ct / ttd : null, FMT_PCT));
+      put("J" + r, xF('IF(OR(I' + r + '="",$C$5="",$C$5=0),"",I' + r + '/$C$5*30)', v.piutang !== null && jl ? v.piutang / jl * 30 : null, FMT_DAY));
+    });
+    ws["!ref"] = "A1:V" + (first + s.days.length - 1);
+    var M = function (a) { return XLSX.utils.decode_range(a); };
+    ws["!merges"] = [M("C1:E1"), M("F1:J1"), M("K1:P1"), M("Q1:R1"), M("S1:T1"), M("U1:V1")];
+    ws["!cols"] = [{ wch: 4 }, { wch: 18 }].concat("CDEFGHIJKLMNOPQRSTUV".split("").map(function (c) { return { wch: /[EHJ]/.test(c) ? 12 : 18 }; }));
+    return ws;
+  }
+
+  function summarySheet(s) {
+    var rows = [], P = getParams(s), R, title, period, cur, base, baseLbl;
+    var push = function (sec, label, v, delta, z) { rows.push([sec, label, v, delta, z || FMT_RP]); };
+    if (state.mode === "month") {
+      var fi = filledIdx(s), last = fi.length ? fi[fi.length - 1] : 0, first = fi.length ? fi[0] : 0;
+      R = compute(s, last); title = "LAPORAN BULANAN"; period = BULAN[s.m - 1] + " " + s.y + " (data s.d. " + longDate(R.day) + ")";
+      cur = {}; FIELDS.forEach(function (f) { cur[f.key] = R.day.v[f.key]; });
+      cur.cair = fi.reduce(function (a, i) { return a + (s.days[i].v.cair || 0); }, 0);
+      base = fi.length > 1 ? s.days[first].v : null; baseLbl = "vs " + shortDate(s.days[first]);
+    } else {
+      R = compute(s, state.dayIdx); title = "LAPORAN HARIAN"; period = longDate(R.day);
+      cur = R.day.v; base = R.prev ? R.prev.v : null; baseLbl = R.prev ? "vs " + shortDate(R.prev) : "";
+    }
+    [["Penjualan", R.jual], ["Penerimaan piutang", R.terima]].forEach(function (x) {
+      var b = x[1];
+      if (state.mode !== "month") push(x[0], "Hari ini", b.today, null);
+      push(x[0], "Total bulan ini", b.cum, null);
+      push(x[0], "Target sebulan", b.target, null);
+      push(x[0], "Target s.d. tanggal data", b.tgtToDate, null);
+      push(x[0], "Realisasi vs target s.d. tanggal data", b.ach, null, FMT_PCT);
+      push(x[0], "Pencapaian dari target sebulan", b.achMonth, null, FMT_PCT);
+      push(x[0], "Rata-rata per hari", b.avg, null);
+      push(x[0], "Sisa target", b.remain, null);
+      push(x[0], "Perlu per hari (" + b.left + " hari lagi)", b.needPerDay, null);
+    });
+    push("Penjualan", "Penjualan bulan lalu", P.jualLalu.v, null);
+    var jl = P.jualLalu.v;
+    push("Piutang", "Sisa piutang", cur.piutang, base && cur.piutang !== null && base.piutang !== null ? cur.piutang - base.piutang : null);
+    push("Piutang", "AR Days", cur.piutang !== null && jl ? cur.piutang / jl * 30 : null, null, FMT_DAY);
+    push("Piutang", "Sisa piutang bulan lalu", P.piutangLalu.v, null);
+    [["Nota", SECTIONS.nota], ["Klaim", SECTIONS.klaim], ["Stock", SECTIONS.stock], ["Hutang", SECTIONS.hutang]].forEach(function (g) {
+      g[1].forEach(function (k) {
+        var f = FIELD[k], now = cur[k], bf = base ? base[k] : null;
+        var lbl = f.label + (state.mode === "month" && k === "cair" ? " (total bulan)" : "");
+        push(g[0], lbl, now, now !== null && now !== undefined && bf !== null && bf !== undefined && !(state.mode === "month" && k === "cair") ? now - bf : null, f.unit === "n" ? "#,##0" : FMT_RP);
+      });
+    });
+    var aoa = [[title + " - PT Prosperitas Nusatama Jaya"], [period], [], ["Bagian", "Keterangan", "Nilai", "Perubahan " + (baseLbl || "")]];
+    rows.forEach(function (r) { aoa.push([r[0], r[1], null, null]); });
+    var ws = XLSX.utils.aoa_to_sheet(aoa);
+    rows.forEach(function (r, i) {
+      var rr = i + 5;
+      if (r[2] !== null && r[2] !== undefined && isFinite(r[2])) ws["C" + rr] = { t: "n", v: r[2], z: r[4] };
+      if (r[3] !== null && r[3] !== undefined && isFinite(r[3])) ws["D" + rr] = { t: "n", v: r[3], z: r[4] === FMT_PCT ? FMT_PCT : "+#,##0;-#,##0;0" };
+    });
+    ws["!ref"] = "A1:D" + (rows.length + 4);
+    ws["!cols"] = [{ wch: 20 }, { wch: 40 }, { wch: 20 }, { wch: 22 }];
+    return ws;
+  }
+
+  function sheetTitle(s) { return (BLN[s.m - 1] + " " + String(s.y).slice(2)).slice(0, 31); }
+  function downloadExcel() {
+    if (typeof XLSX === "undefined") throw new Error("Pustaka Excel gagal dimuat");
+    var s = state.data.sheets[state.sheetIdx], wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, summarySheet(s), "Ringkasan");
+    XLSX.utils.book_append_sheet(wb, monthSheet(s), sheetTitle(s));
+    var out = XLSX.write(wb, { bookType: "xlsx", type: "array", compression: true });
+    download(new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), fileBase() + ".xlsx");
+  }
+
   /* ---------- Toast ---------- */
   var toastTimer = null;
   function toast(msg) {
@@ -768,6 +870,10 @@
   $("tabSum").onclick = function () { showTab("sum"); };
   $("tabTable").onclick = function () { showTab("table"); };
 
+  $("btnXlsx").onclick = function () {
+    try { downloadExcel(); toast("Excel diunduh"); }
+    catch (e) { log(e); toast("Gagal membuat Excel: " + e.message); }
+  };
   $("btnImg").onclick = function () {
     var b = this; busy(b, true);
     renderImage().then(function (blob) { download(blob, fileBase() + ".png"); toast("Gambar diunduh"); })
@@ -798,7 +904,7 @@
   $("imgClose").onclick = function () { $("imgModal").hidden = true; };
   $("imgModal").addEventListener("click", function (e) { if (e.target === this) this.hidden = true; });
   document.addEventListener("keydown", function (e) { if (e.key === "Escape") $("imgModal").hidden = true; });
-  if (window.LD_ARTIFACT) ["btnImg"].forEach(function (id) { $(id).hidden = true; });
+  if (window.LD_ARTIFACT) ["btnImg", "btnXlsx"].forEach(function (id) { $(id).hidden = true; });
 
   document.addEventListener("keydown", function (e) {
     if (!state.data || $("viewDash").hidden || /INPUT|SELECT|TEXTAREA/.test((e.target || {}).tagName || "")) return;
