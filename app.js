@@ -407,6 +407,10 @@
         "</div>";
       foot = (R.prev ? "Perubahan dibanding " + shortDate(R.prev) : "Belum ada hari sebelumnya untuk dibandingkan") + ".";
     }
+    html += '<div class="rlegend"><b>Arti tanda:</b><span><span class="delta">▲ naik</span> <span class="delta">▼ turun</span> dibanding ' + (state.mode === "month" ? "awal bulan" : "hari sebelumnya") + '</span>' +
+      '<span><span class="delta good">hijau</span> = membaik</span><span><span class="delta bad">merah</span> = memburuk, perlu dicek</span>' +
+      '<span><span class="delta">abu-abu</span> = netral</span><span><span class="delta">tetap</span> = tidak berubah</span>' +
+      '<span class="rl-note">Untuk sisa piutang, AR Days, hutang, klaim, stock retur/BS/klaim dan nota: turun = hijau, naik = merah.</span></div>';
     html += '<div class="rfoot"><span>' + esc(foot) + " Target harian = target sebulan ÷ " + s.dim + " hari. AR Days = sisa piutang ÷ penjualan bulan lalu × 30.</span><span>PT Prosperitas Nusatama Jaya</span></div>";
     $("report").innerHTML = html;
     fitReport();

@@ -185,6 +185,9 @@ select,input[type=text]{min-height:44px;padding:8px 12px;border:1px solid var(--
 .legend svg{width:16px;height:4px;margin-right:6px;vertical-align:middle}
 .legend i.bar{height:10px;width:10px;background:#B9D3E3}
 .rfoot{padding:0 24px 14px;font-size:12px;color:var(--muted);display:flex;justify-content:space-between;gap:16px}
+.rlegend{margin:0 24px 8px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;font-size:12px;color:var(--muted);display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}
+.rlegend b{color:var(--fg)}
+.rlegend .rl-note{flex-basis:100%}
 
 /* Aksi */
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin:16px 0 6px}
@@ -361,6 +364,16 @@ footer{padding:20px 0 calc(20px + env(safe-area-inset-bottom,0px));font-size:12p
         <button class="btn" id="btnView" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-5-5L5 21"/></svg>Lihat gambar</button>
         <button class="btn ghost" id="btnImg" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/><path d="M12 15V3"/></svg>Unduh gambar</button>
         <button class="btn ghost" id="btnXlsx" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m9 12 6 6M15 12l-6 6"/></svg>Unduh Excel</button>
+      </div>
+      <div class="formula-help">
+        <h3>Arti tanda naik / turun</h3>
+        <ul>
+          <li>Kotak kecil di sebelah angka menunjukkan perubahan. <b>▲</b> berarti naik, <b>▼</b> berarti turun. Mode Harian membandingkan dengan hari sebelumnya yang ada isinya. Mode Bulanan membandingkan dengan awal bulan.</li>
+          <li><span class="delta good">hijau</span> artinya membaik. <span class="delta bad">merah</span> artinya memburuk dan perlu dicek. <span class="delta">abu-abu</span> artinya netral, tidak baik atau buruk. <span class="delta">tetap</span> artinya angkanya sama.</li>
+          <li><b>Turun = hijau, naik = merah</b> untuk: sisa piutang, AR Days, sisa hutang, sisa retur pembelian, sisa klaiman, stock retur dry/frozen, stock BS, stock klaim, nota belum terkirim, nota belum balik. Semua ini sebaiknya makin kecil.</li>
+          <li><b>Selalu abu-abu</b> untuk: stock dry, stock frozen, pencairan klaiman. Naik atau turunnya belum tentu baik atau buruk.</li>
+          <li>Contoh: sisa piutang kemarin Rp 15 M, hari ini Rp 16 M, muncul <span class="delta bad">▲ 1 M</span> merah karena piutang bertambah. Kalau hari ini Rp 14 M, muncul <span class="delta good">▼ 1 M</span> hijau.</li>
+        </ul>
       </div>
     </div>
 
