@@ -4,6 +4,8 @@
   "use strict";
 
   var STORE_LAST = "ld.lastImport.v1";
+  var STORE_MANUAL = "ld.manual.v1";
+  var STORE_SOURCE = "ld.source";
   var STORE_PARAM = "ld.params.v1.";
   var DEBUG = /[?&]debug=1/.test(location.search);
   function log() { if (DEBUG && window.console) console.log.apply(console, ["[LaporanDaily]"].concat([].slice.call(arguments))); }
@@ -476,8 +478,12 @@
     var D = state.data;
     $("viewImport").hidden = true;
     $("viewDash").hidden = false;
+    var manual = D.source === "manual";
+    $("viewManual").hidden = true;
+    $("srcLbl").textContent = manual ? "Sumber" : "File";
     $("fileName").innerHTML = esc(D.fileName) + (D.sample ? ' <span class="sample-tag">CONTOH, bukan data asli</span>' : "");
-    $("fileTime").textContent = "Diimport " + new Date(D.importedAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
+    $("fileTime").textContent = (manual ? "Terakhir diubah " : "Diimport ") + new Date(D.importedAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
+    $("btnManualEdit").hidden = !manual;
     var ss = $("sheetSel");
     ss.innerHTML = D.sheets.map(function (s, i) { return '<option value="' + i + '">' + esc(BULAN[s.m - 1] + " " + s.y) + " (" + esc(s.name) + ")</option>"; }).join("");
     ss.value = String(state.sheetIdx);
@@ -579,7 +585,8 @@
     try { sheets = parseWorkbook(buf); }
     catch (e) { log(e); showImportError("File tidak bisa dibuka sebagai Excel. Kalau file diberi password, buka di Excel lalu simpan tanpa password."); return; }
     if (!sheets.length) { showImportError("Tidak ada sheet berformat Laporan Daily. Pastikan ada kolom Tanggal, PENJUALAN, dan PENERIMAAN PIUTANG."); return; }
-    state.data = { fileName: name, importedAt: Date.now(), sheets: sheets, sample: !!sample };
+    state.data = { fileName: name, importedAt: Date.now(), sheets: sheets, sample: !!sample, source: "excel" };
+    if (!sample) { try { localStorage.setItem(STORE_SOURCE, "excel"); } catch (e) { log(e); } }
     state.sheetIdx = sheets.length - 1;
     for (var i = sheets.length - 1; i >= 0; i--) { if (sheets[i].days.some(function (d) { return d.filled; })) { state.sheetIdx = i; break; } }
     state.dayIdx = lastFilled(sheets[state.sheetIdx]);
@@ -601,6 +608,136 @@
       .catch(function (e) { log(e); showImportError("Data contoh tidak bisa dimuat."); });
   }
 
+  /* ---------- Input manual ---------- */
+  /* Disimpan per bulan: { "2026-12": { "3": { jual: 120000000, ... } } }, waktu ubah di "_t". */
+  var MANUAL_GROUPS = [
+    { title: "Penjualan & piutang", keys: ["jual", "terima", "piutang"] },
+    { title: "Stock", keys: SECTIONS.stock },
+    { title: "Hutang", keys: SECTIONS.hutang },
+    { title: "Klaim", keys: SECTIONS.klaim },
+    { title: "Nota", keys: SECTIONS.nota }
+  ];
+  function manualLoad() { var m = storeGet(STORE_MANUAL); return m && typeof m === "object" ? m : {}; }
+  function manualSave(m) { memParams[STORE_MANUAL] = m; return storeSet(STORE_MANUAL, m); }
+  function monthKey(y, m) { return y + "-" + String(m).padStart(2, "0"); }
+  function manualHasData() { var m = manualLoad(); return Object.keys(m).some(function (k) { return k !== "_t"; }); }
+
+  function buildManualData() {
+    var store = manualLoad(), keys = Object.keys(store).filter(function (k) { return /^\d{4}-\d{2}$/.test(k); }).sort();
+    var sheets = keys.map(function (k) {
+      var y = +k.slice(0, 4), m = +k.slice(5, 7), dim = new Date(y, m, 0).getDate(), days = [];
+      for (var d = 1; d <= dim; d++) {
+        var rec = store[k][d] || {}, v = {}, any = false;
+        FIELDS.forEach(function (f) { var n = typeof rec[f.key] === "number" && isFinite(rec[f.key]) ? rec[f.key] : null; v[f.key] = n; if (n !== null) any = true; });
+        days.push({ y: y, m: m, d: d, v: v, filled: any, row: null });
+      }
+      return { name: "Manual", y: y, m: m, dim: dim, days: days, params: { targetJual: null, targetTerima: null, jualLalu: null, piutangLalu: null }, missing: [] };
+    }).filter(function (s) { return s.days.some(function (d) { return d.filled; }); });
+    return sheets.length ? { fileName: "Input manual", importedAt: store._t || Date.now(), sheets: sheets, source: "manual" } : null;
+  }
+
+  function showManualData(focus) {
+    var D = buildManualData();
+    if (!D) { state.data = null; $("viewDash").hidden = true; $("viewManual").hidden = true; $("viewImport").hidden = false; refreshManualInfo(); return; }
+    state.data = D;
+    var idx = D.sheets.length - 1, day = null;
+    if (focus) D.sheets.forEach(function (s, i) { if (s.y === focus.y && s.m === focus.m) { idx = i; day = focus.d - 1; } });
+    state.sheetIdx = idx;
+    state.dayIdx = day !== null ? day : lastFilled(D.sheets[idx]);
+    try { localStorage.setItem(STORE_SOURCE, "manual"); } catch (e) { log(e); }
+    showDashboard();
+  }
+
+  function refreshManualInfo() {
+    var info = $("manualInfo"), m = manualLoad(), n = 0;
+    Object.keys(m).forEach(function (k) { if (k !== "_t") n += Object.keys(m[k]).length; });
+    info.hidden = !n;
+    info.innerHTML = n ? 'Sudah ada ' + n + ' tanggal yang diisi manual. <a href="#" id="manualOpen">Lihat laporannya</a>' : "";
+    var a = $("manualOpen"); if (a) a.onclick = function (e) { e.preventDefault(); showManualData(); };
+  }
+
+  function buildManualFields() {
+    $("mFields").innerHTML = MANUAL_GROUPS.map(function (g) {
+      return '<fieldset class="mset"><legend>' + esc(g.title) + '</legend><div class="mgrid">' + g.keys.map(function (k) {
+        var f = FIELD[k];
+        return '<div class="mfield"><label class="lbl" for="mf_' + k + '">' + esc(f.label) + (f.unit === "n" ? " (lembar)" : "") + '</label><input type="text" inputmode="decimal" id="mf_' + k + '" data-key="' + k + '" autocomplete="off"><div class="mprev"></div></div>';
+      }).join("") + "</div></fieldset>";
+    }).join("");
+    document.querySelectorAll("#manualForm input[type=text]").forEach(function (inp) { inp.addEventListener("input", function () { previewInput(inp); }); });
+  }
+  function previewInput(inp) {
+    var wrap = inp.parentNode, prev = wrap.querySelector(".mprev"), k = inp.getAttribute("data-key");
+    var isCount = k && FIELD[k].unit === "n";
+    var n = parseInput(inp.value);
+    wrap.classList.remove("invalid");
+    if (n === null) { prev.textContent = ""; return true; }
+    if (isNaN(n) || n < 0) { wrap.classList.add("invalid"); prev.textContent = "Angka tidak valid"; return false; }
+    prev.textContent = isCount ? "= " + fmtNum(n) + " lembar" : "= " + rpFull(n) + (n >= 1e6 ? " (" + rp(n) + ")" : "");
+    return true;
+  }
+  function todayIso() { var d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+  function parseIso(v) { var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(v || ""); return m ? { y: +m[1], m: +m[2], d: +m[3] } : null; }
+  function fillManualForm() {
+    var dt = parseIso($("mDate").value), store = manualLoad();
+    $("manualErr").hidden = true;
+    if (!dt) return;
+    var rec = (store[monthKey(dt.y, dt.m)] || {})[dt.d] || null;
+    FIELDS.forEach(function (f) { var inp = $("mf_" + f.key); inp.value = rec && typeof rec[f.key] === "number" ? fmtNum(rec[f.key]) : ""; previewInput(inp); });
+    var saved = storeGet(STORE_PARAM + dt.y + "-" + dt.m) || {};
+    document.querySelectorAll("#manualForm [data-param]").forEach(function (inp) { var v = saved[inp.getAttribute("data-param")]; inp.value = typeof v === "number" ? fmtNum(v) : ""; previewInput(inp); });
+    $("mMonthLbl").textContent = "(" + BULAN[dt.m - 1] + " " + dt.y + ")";
+    $("mDelete").hidden = !rec;
+  }
+  function openManual(dt) {
+    if (!$("mFields").children.length) buildManualFields();
+    $("viewImport").hidden = true; $("viewDash").hidden = true; $("settings").hidden = true;
+    $("viewManual").hidden = false;
+    $("mDate").value = dt ? dt.y + "-" + String(dt.m).padStart(2, "0") + "-" + String(dt.d).padStart(2, "0") : todayIso();
+    fillManualForm();
+    window.scrollTo(0, 0);
+  }
+  function manualErr(msg) { var e = $("manualErr"); e.textContent = msg; e.hidden = false; e.scrollIntoView({ behavior: "smooth", block: "center" }); }
+  function saveManual(ev) {
+    ev.preventDefault();
+    var dt = parseIso($("mDate").value);
+    if (!dt) { manualErr("Pilih tanggal dulu."); return; }
+    var rec = {}, bad = [], any = false;
+    FIELDS.forEach(function (f) {
+      var inp = $("mf_" + f.key);
+      if (!previewInput(inp)) { bad.push(f.label); return; }
+      var n = parseInput(inp.value);
+      if (n !== null) { rec[f.key] = n; any = true; }
+    });
+    var params = {}, badP = [];
+    document.querySelectorAll("#manualForm [data-param]").forEach(function (inp) {
+      if (!previewInput(inp)) { badP.push(inp.previousElementSibling.textContent); return; }
+      params[inp.getAttribute("data-param")] = parseInput(inp.value);
+    });
+    if (bad.length || badP.length) { manualErr("Angka tidak valid: " + bad.concat(badP).join(", ") + "."); return; }
+    if (!any) { manualErr("Isi minimal satu angka untuk tanggal ini."); return; }
+    var store = manualLoad(), mk = monthKey(dt.y, dt.m);
+    store[mk] = store[mk] || {};
+    store[mk][dt.d] = rec;
+    store._t = Date.now();
+    var ok = manualSave(store);
+    var pk = STORE_PARAM + dt.y + "-" + dt.m;
+    memParams[pk] = params; storeSet(pk, params);
+    showManualData(dt);
+    toast(ok ? "Data " + dt.d + " " + BLN[dt.m - 1] + " tersimpan" : "Browser menolak penyimpanan. Data hanya berlaku sampai halaman ditutup.");
+  }
+  function deleteManual() {
+    var dt = parseIso($("mDate").value); if (!dt) return;
+    var b = $("mDelete");
+    if (b.getAttribute("data-confirm") !== "1") { b.setAttribute("data-confirm", "1"); b.textContent = "Yakin hapus? Klik lagi"; setTimeout(function () { b.removeAttribute("data-confirm"); b.textContent = "Hapus data tanggal ini"; }, 4000); return; }
+    b.removeAttribute("data-confirm"); b.textContent = "Hapus data tanggal ini";
+    var store = manualLoad(), mk = monthKey(dt.y, dt.m);
+    if (store[mk]) { delete store[mk][dt.d]; if (!Object.keys(store[mk]).length) delete store[mk]; }
+    store._t = Date.now();
+    manualSave(store);
+    toast("Data " + dt.d + " " + BLN[dt.m - 1] + " dihapus");
+    showManualData();
+  }
+
   /* ---------- Event ---------- */
   $("file").addEventListener("change", function (e) { handleFile(e.target.files[0]); });
   var drop = $("drop");
@@ -612,7 +749,19 @@
   $("dateSel").onchange = function () { state.dayIdx = +this.value; syncDateSel(); renderReport(); if (!$("viewTable").hidden) renderTable(); };
   $("prevDay").onclick = function () { if (state.dayIdx > 0) { state.dayIdx--; syncDateSel(); renderReport(); } };
   $("nextDay").onclick = function () { if (state.dayIdx < state.data.sheets[state.sheetIdx].days.length - 1) { state.dayIdx++; syncDateSel(); renderReport(); } };
-  $("btnChange").onclick = function () { $("viewDash").hidden = true; $("viewImport").hidden = false; $("settings").hidden = true; $("file").click(); };
+  $("btnChange").onclick = function () { $("viewDash").hidden = true; $("viewImport").hidden = false; $("settings").hidden = true; refreshManualInfo(); window.scrollTo(0, 0); };
+  $("btnManualStart").onclick = function () { openManual(null); };
+  $("btnManualEdit").onclick = function () {
+    var s = state.data.sheets[state.sheetIdx];
+    openManual(state.mode === "month" ? null : s.days[state.dayIdx]);
+  };
+  $("mDate").addEventListener("change", fillManualForm);
+  $("manualForm").addEventListener("submit", saveManual);
+  $("mDelete").onclick = deleteManual;
+  $("mCancel").onclick = function () {
+    $("viewManual").hidden = true;
+    if (state.data) { $("viewDash").hidden = false; fitReport(); } else { $("viewImport").hidden = false; refreshManualInfo(); }
+  };
   $("btnTarget").onclick = function () { if ($("settings").hidden) openSettings(); else $("settings").hidden = true; };
   $("setCancel").onclick = function () { $("settings").hidden = true; };
   $("setSave").onclick = saveSettings;
@@ -659,8 +808,13 @@
 
   /* ---------- Muat import terakhir ---------- */
   try { if (localStorage.getItem("ld.mode") === "month") state.mode = "month"; } catch (e) { log(e); }
-  var last = storeGet(STORE_LAST);
-  if (last && last.sheets && last.sheets.length) {
+  var lastSource = null;
+  try { lastSource = localStorage.getItem(STORE_SOURCE); } catch (e) { log(e); }
+  refreshManualInfo();
+  var last = lastSource === "manual" ? null : storeGet(STORE_LAST);
+  if (lastSource === "manual" && manualHasData()) {
+    try { showManualData(); } catch (e) { log("data manual rusak", e); state.data = null; $("viewDash").hidden = true; $("viewImport").hidden = false; }
+  } else if (last && last.sheets && last.sheets.length) {
     state.data = last;
     state.sheetIdx = last.sheets.length - 1;
     for (var i = last.sheets.length - 1; i >= 0; i--) { if (last.sheets[i].days.some(function (d) { return d.filled; })) { state.sheetIdx = i; break; } }

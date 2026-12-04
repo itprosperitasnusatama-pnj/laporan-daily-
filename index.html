@@ -68,6 +68,26 @@ select,input[type=text]{min-height:44px;padding:8px 12px;border:1px solid var(--
 .drop svg{width:40px;height:40px;color:var(--brand)}
 .drop b{display:block;font-size:17px;margin-top:6px;color:var(--brand-ink)}
 .drop input{position:absolute;width:1px;height:1px;opacity:0}
+.or{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:13px;margin:4px 0 12px}
+.or::before,.or::after{content:"";flex:1;height:1px;background:var(--line)}
+.manualbtn{width:100%}
+.manual{max-width:860px;margin:8px auto 0;padding:24px}
+.manual h1{font-size:22px;margin:6px 0 4px}
+.mset{border:1px solid var(--line);border-radius:12px;padding:12px 14px 14px;margin-top:16px;min-width:0}
+.mset legend{font-weight:700;font-size:14px;color:var(--brand);padding:0 6px}
+.mgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media (max-width:760px){.mgrid{grid-template-columns:1fr 1fr}}
+@media (max-width:420px){.mgrid{grid-template-columns:1fr}}
+.mfield{min-width:0}
+.mfield input{width:100%;font-family:var(--font-mono)}
+.mfield input[type=date]{font-family:var(--font-ui);min-height:44px;padding:8px 12px;border:1px solid var(--line);border-radius:10px;font-size:16px;background:var(--surface);color:var(--fg)}
+.mfield.invalid input{border-color:var(--err)}
+.mprev{font-size:12px;color:var(--muted);min-height:18px;margin-top:2px}
+.mfield.invalid .mprev{color:var(--err)}
+.mactions{display:flex;gap:10px;flex-wrap:wrap;margin-top:18px;align-items:center}
+.mactions .spacer{flex:1}
+.btn.danger{background:var(--surface);color:var(--err);border-color:var(--err)}
+@media (max-width:640px){.mactions .btn{flex:1 1 100%}.mactions .spacer{display:none}.mactions #mSave{order:-1}}
 .importbtns{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
 .sample-tag{display:inline-block;background:var(--warn-soft);color:var(--warn);font-weight:700;font-size:12px;border-radius:6px;padding:1px 8px}
 .modal{position:fixed;inset:0;z-index:60;background:rgba(20,33,44,.55);display:flex;align-items:flex-start;justify-content:center;padding:calc(16px + env(safe-area-inset-top,0px)) max(16px,env(safe-area-inset-right,0px)) calc(16px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));overflow-y:auto}
@@ -213,23 +233,56 @@ footer{padding:20px 0 calc(20px + env(safe-area-inset-bottom,0px));font-size:12p
   <section id="viewImport" class="card import">
     <span class="eyebrow">Accounting</span>
     <h1>Ringkasan Laporan Daily</h1>
-    <p class="muted">Import file Excel Laporan Daily. Ringkasan harian dan bulanan langsung dibuat dan bisa disimpan sebagai gambar.</p>
+    <p class="muted">Import file Excel Laporan Daily atau isi datanya manual. Ringkasan harian dan bulanan langsung dibuat dan bisa disimpan sebagai gambar.</p>
     <label class="drop" id="drop">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
       <b>Pilih atau seret file .xlsx</b>
       <span class="muted">LAPORAN DAILY 2026.xlsx</span>
       <input type="file" id="file" accept=".xlsx,.xlsm,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel">
     </label>
-    <div class="importbtns">
+    <div class="or"><span>atau</span></div>
+    <button class="btn manualbtn" id="btnManualStart" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>Isi data manual</button>
+    <p class="muted" id="manualInfo" style="font-size:13px;margin-top:6px" hidden></p>
+    <div class="importbtns" style="margin-top:14px">
       <button class="btn ghost small" id="btnSample" type="button">Coba dengan data contoh</button>
     </div>
     <div id="importErr" class="err" hidden></div>
     <p class="privacy">File diproses di perangkat ini saja. Isinya tidak diunggah ke server mana pun.</p>
   </section>
 
+  <!-- Input manual -->
+  <section id="viewManual" class="card manual" hidden>
+    <span class="eyebrow">Input manual</span>
+    <h1>Isi data Laporan Daily</h1>
+    <p class="muted" style="font-size:14px">Isi angka untuk satu tanggal. Boleh ditulis <b>120000000</b>, <b>120 jt</b>, atau <b>1,2 M</b>. Kolom yang tidak ada datanya boleh dikosongkan. Data tersimpan di perangkat ini.</p>
+    <form id="manualForm" novalidate>
+      <div class="mgrid">
+        <div class="mfield"><label class="lbl" for="mDate">Tanggal</label><input type="date" id="mDate" required></div>
+      </div>
+      <div id="mFields"></div>
+      <fieldset class="mset">
+        <legend>Target &amp; data bulan lalu <span class="muted" id="mMonthLbl"></span></legend>
+        <p class="muted" style="font-size:13px;margin-bottom:8px">Cukup diisi sekali per bulan.</p>
+        <div class="mgrid">
+          <div class="mfield"><label class="lbl" for="mpTJ">Target penjualan sebulan</label><input type="text" inputmode="decimal" id="mpTJ" data-param="targetJual" autocomplete="off"><div class="mprev"></div></div>
+          <div class="mfield"><label class="lbl" for="mpTP">Target penerimaan piutang sebulan</label><input type="text" inputmode="decimal" id="mpTP" data-param="targetTerima" autocomplete="off"><div class="mprev"></div></div>
+          <div class="mfield"><label class="lbl" for="mpJL">Penjualan bulan lalu</label><input type="text" inputmode="decimal" id="mpJL" data-param="jualLalu" autocomplete="off"><div class="mprev"></div></div>
+          <div class="mfield"><label class="lbl" for="mpPL">Sisa piutang bulan lalu</label><input type="text" inputmode="decimal" id="mpPL" data-param="piutangLalu" autocomplete="off"><div class="mprev"></div></div>
+        </div>
+      </fieldset>
+      <div id="manualErr" class="err" hidden></div>
+      <div class="mactions">
+        <button class="btn ghost" id="mCancel" type="button">Batal</button>
+        <button class="btn ghost danger" id="mDelete" type="button" hidden>Hapus data tanggal ini</button>
+        <span class="spacer"></span>
+        <button class="btn" id="mSave" type="submit">Simpan &amp; lihat laporan</button>
+      </div>
+    </form>
+  </section>
+
   <!-- Dashboard -->
   <section id="viewDash" hidden>
-    <div class="fileinfo"><span>File: <b id="fileName"></b></span><span id="fileTime"></span></div>
+    <div class="fileinfo"><span><span id="srcLbl">File</span>: <b id="fileName"></b></span><span id="fileTime"></span></div>
     <div class="toolbar">
       <div class="grp">
         <span class="lbl">Jenis laporan</span>
@@ -252,14 +305,15 @@ footer{padding:20px 0 calc(20px + env(safe-area-inset-bottom,0px));font-size:12p
       </div>
       <span class="spacer"></span>
       <button class="btn ghost small" id="btnTarget" type="button">Target &amp; data bulan lalu</button>
-      <button class="btn ghost small change" id="btnChange" type="button">Ganti file</button>
+      <button class="btn small" id="btnManualEdit" type="button" hidden>Isi / ubah data</button>
+      <button class="btn ghost small change" id="btnChange" type="button">Ganti sumber data</button>
     </div>
 
     <div id="notice" class="notice" hidden></div>
 
     <section id="settings" class="card settings" hidden>
       <h3>Target &amp; data bulan lalu</h3>
-      <p class="muted" style="font-size:14px">Diambil dari Excel (baris "Target Bulan Ini" dan "Data Bulan Lalu"). Kalau di Excel kosong, isi di sini. Isian di sini tersimpan di perangkat ini untuk sheet <b id="setSheet"></b>.</p>
+      <p class="muted" style="font-size:14px">Diambil dari Excel (baris "Target Bulan Ini" dan "Data Bulan Lalu"). Kalau di Excel kosong, isi di sini. Isian di sini tersimpan di perangkat ini untuk bulan <b id="setSheet"></b>.</p>
       <div class="grid">
         <div><label class="lbl" for="pTJ">Target penjualan sebulan</label><input type="text" inputmode="numeric" id="pTJ" placeholder="0"><div class="src" id="sTJ"></div></div>
         <div><label class="lbl" for="pTP">Target penerimaan piutang sebulan</label><input type="text" inputmode="numeric" id="pTP" placeholder="0"><div class="src" id="sTP"></div></div>
