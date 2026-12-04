@@ -445,11 +445,20 @@
     { title: "PENERIMAAN PIUTANG", cls: "g-terima", cols: [["terima", "PENERIMAAN PIUTANG"], ["tt", "TARGET PENERIMAAN PIUTANG"], ["et", "REALISASI VS TARGET"]] },
     { title: "PIUTANG", cls: "g-piut", cols: [["piutang", "SISA PIUTANG"], ["ar", "AR Days"]] },
     { title: "STOCK", cls: "g-stock", cols: [["dry", "SISA STOCK DRY"], ["frozen", "SISA STOCK FROZEN"], ["rdry", "SISA STOCK RETUR DRY"], ["rfrozen", "SISA STOCK RETUR FROZEN"], ["bs", "SISA STOCK BS"], ["sklaim", "SISA STOCK KLAIM"]] },
-    { title: "HUTANG", cls: "g-hutang", cols: [["hutang", "SISA HUTANG"], ["rbeli", "SISA RETUR PEMBELIAN"]] },
-    { title: "KLAIM", cls: "g-klaim", cols: [["klaiman", "SISA KLAIMAN"], ["cair", "PENCAIRAN KLAIMAN"]] },
+    { title: "HUTANG", cls: "g-hutang", cols: [["hutang", "SISA HUTANG"], ["rbeli", "SISA RETUR PEMBELIAN"], ["klaiman", "SISA KLAIMAN", "g-klaim"], ["cair", "PENCAIRAN KLAIMAN", "g-klaim"]] },
     { title: "TOTAL NOTA", cls: "g-nota", cols: [["notaKirim", "NOTA YANG BELUM TERKIRIM"], ["notaBalik", "NOTA YANG BELUM BALIK"]] }
   ];
-  function xlDate(d) { return String(d.d).padStart(2, "0") + "-" + BLN[d.m - 1] + "-" + String(d.y).slice(2); }
+  var MON_XL = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function xlDate(d) { return String(d.d).padStart(2, "0") + "-" + MON_XL[d.m - 1] + "-" + String(d.y).slice(2); }
+  function applyZoom() {
+    var t = $("monthTable"), sel = $("tblZoom"), v = sel.value;
+    t.style.zoom = "";
+    if (v === "fit") {
+      var w = t.parentNode.clientWidth, full = t.scrollWidth;
+      t.style.zoom = full > w ? String(Math.max(0.35, (w - 2) / full)) : "";
+    } else t.style.zoom = v;
+    try { localStorage.setItem("ld.zoom", v); } catch (e) { log(e); }
+  }
   function renderTable() {
     var s = state.data.sheets[state.sheetIdx], P = getParams(s);
     var tj = P.targetJual.v, tt = P.targetTerima.v, jl = P.jualLalu.v, pl = P.piutangLalu.v;
@@ -458,10 +467,10 @@
     var head1 = '<tr><th class="c-no" rowspan="2"></th><th class="c-date" rowspan="2">Tanggal</th>' + XL_GROUPS.map(function (g) {
       return '<th class="' + g.cls + '" colspan="' + g.cols.length + '">' + g.title + "</th>";
     }).join("") + "</tr>";
-    var head2 = "<tr>" + XL_GROUPS.map(function (g) { return g.cols.map(function (c) { return '<th class="' + g.cls + '">' + c[1] + "</th>"; }).join(""); }).join("") + "</tr>";
+    var head2 = "<tr>" + XL_GROUPS.map(function (g) { return g.cols.map(function (c) { return '<th class="' + (c[2] || g.cls) + '">' + c[1] + "</th>"; }).join(""); }).join("") + "</tr>";
     function paramRow(label, vals) {
       return '<tr class="param"><td class="c-no"></td><td class="c-date">' + label + "</td>" + XL_GROUPS.map(function (g) {
-        return g.cols.map(function (c) { var v = vals[c[0]]; return '<td class="' + g.cls + '">' + (v === undefined ? "" : (v === null ? '<span class="xl-empty">belum diisi</span>' : num(v))) + "</td>"; }).join("");
+        return g.cols.map(function (c) { var v = vals[c[0]]; return '<td class="' + (/g-(jual|terima|piut|stock)/.test(g.cls) ? g.cls : "") + '">' + (v === undefined ? "" : (v === null ? '<span class="xl-empty">belum diisi</span>' : num(v))) + "</td>"; }).join("");
       }).join("") + "</tr>";
     }
     var cj = 0, ct = 0;
@@ -484,6 +493,7 @@
     $("tableTitle").textContent = "LAPORAN DAILY · " + BULAN[s.m - 1].toUpperCase() + " " + s.y;
     var t = $("monthTable");
     t.innerHTML = "<thead>" + head1 + head2 + "</thead><tbody>" + body + "</tbody>";
+    applyZoom();
     t.querySelectorAll("tbody tr.day").forEach(function (tr) {
       tr.onclick = function () { state.dayIdx = +tr.getAttribute("data-i"); syncDateSel(); showTab("sum"); renderReport(); };
     });
@@ -915,6 +925,10 @@
   $("tabSum").onclick = function () { showTab("sum"); };
   $("tabTable").onclick = function () { showTab("table"); };
 
+  if (window.innerWidth < 900) $("tblZoom").value = "1";
+  try { var z = localStorage.getItem("ld.zoom"); if (z) $("tblZoom").value = z; } catch (e) { log(e); }
+  $("tblZoom").onchange = applyZoom;
+  window.addEventListener("resize", function () { if (state.data && !$("viewTable").hidden && $("tblZoom").value === "fit") applyZoom(); });
   $("btnXlsx").onclick = function () {
     var b = this; busy(b, true);
     downloadExcel().then(function () { toast("Excel diunduh"); })
