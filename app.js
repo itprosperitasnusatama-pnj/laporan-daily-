@@ -705,6 +705,8 @@
       .then(function (wb) {
         var ws = wb.getWorksheet(TEMPLATE_SHEET);
         if (!ws) throw new Error("Sheet template tidak ditemukan");
+        var howTo = wb.getWorksheet("Cara Isi");
+        if (howTo) wb.removeWorksheet(howTo.id);
         fillMonthSheet(ws, s);
         addSummarySheet(wb, s);
         wb.calcProperties = { fullCalcOnLoad: true };
