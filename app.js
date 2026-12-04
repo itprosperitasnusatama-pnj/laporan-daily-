@@ -439,23 +439,52 @@
     var b = $("noticeFix"); if (b) b.onclick = openSettings;
   }
 
+  /* Tabel bulan: susunan dan warna sama dengan Excel LAPORAN DAILY (kolom B sampai V). */
+  var XL_GROUPS = [
+    { title: "PENJUALAN", cls: "g-jual", cols: [["jual", "PENJUALAN"], ["tj", "TARGET PENJUALAN"], ["ej", "REALISASI VS TARGET"]] },
+    { title: "PENERIMAAN PIUTANG", cls: "g-terima", cols: [["terima", "PENERIMAAN PIUTANG"], ["tt", "TARGET PENERIMAAN PIUTANG"], ["et", "REALISASI VS TARGET"]] },
+    { title: "PIUTANG", cls: "g-piut", cols: [["piutang", "SISA PIUTANG"], ["ar", "AR Days"]] },
+    { title: "STOCK", cls: "g-stock", cols: [["dry", "SISA STOCK DRY"], ["frozen", "SISA STOCK FROZEN"], ["rdry", "SISA STOCK RETUR DRY"], ["rfrozen", "SISA STOCK RETUR FROZEN"], ["bs", "SISA STOCK BS"], ["sklaim", "SISA STOCK KLAIM"]] },
+    { title: "HUTANG", cls: "g-hutang", cols: [["hutang", "SISA HUTANG"], ["rbeli", "SISA RETUR PEMBELIAN"]] },
+    { title: "KLAIM", cls: "g-klaim", cols: [["klaiman", "SISA KLAIMAN"], ["cair", "PENCAIRAN KLAIMAN"]] },
+    { title: "TOTAL NOTA", cls: "g-nota", cols: [["notaKirim", "NOTA YANG BELUM TERKIRIM"], ["notaBalik", "NOTA YANG BELUM BALIK"]] }
+  ];
+  function xlDate(d) { return String(d.d).padStart(2, "0") + "-" + BLN[d.m - 1] + "-" + String(d.y).slice(2); }
   function renderTable() {
     var s = state.data.sheets[state.sheetIdx], P = getParams(s);
-    var cols = ["jual", "terima", "piutang", "dry", "frozen", "rdry", "rfrozen", "bs", "sklaim", "hutang", "rbeli", "klaiman", "cair", "notaKirim", "notaBalik"];
-    var head = "<thead><tr><th>Tanggal</th><th>Penjualan</th><th>Kumulatif</th><th>Vs target</th><th>Penerimaan</th><th>Kumulatif</th><th>Vs target</th>" +
-      cols.slice(2).map(function (k) { return "<th>" + esc(FIELD[k].label) + "</th>"; }).join("") + "<th>AR Days</th></tr></thead>";
-    var cj = 0, ct = 0, body = s.days.map(function (d, i) {
-      cj += d.v.jual || 0; ct += d.v.terima || 0;
-      var tj = P.targetJual.v ? P.targetJual.v / s.dim * d.d : null, tt = P.targetTerima.v ? P.targetTerima.v / s.dim * d.d : null;
-      var ar = d.v.piutang !== null && P.jualLalu.v ? d.v.piutang / P.jualLalu.v * 30 : null;
-      var cells = d.filled ? [rp(d.v.jual), rp(cj), tj ? pct(cj / tj) : "–", rp(d.v.terima), rp(ct), tt ? pct(ct / tt) : "–"]
-        .concat(cols.slice(2).map(function (k) { return val(FIELD[k], d.v[k]); })).concat([ar === null ? "–" : fmtNum(ar, 1)]) : [];
-      return '<tr data-i="' + i + '" class="' + (i === state.dayIdx ? "sel " : "") + (d.filled ? "" : "blank") + '"><td>' + esc(shortDate(d)) + "</td>" +
-        (d.filled ? cells.map(function (c) { return "<td>" + c + "</td>"; }).join("") : '<td colspan="' + (cols.length + 5) + '" style="text-align:left">belum diisi</td>') + "</tr>";
+    var tj = P.targetJual.v, tt = P.targetTerima.v, jl = P.jualLalu.v, pl = P.piutangLalu.v;
+    var num = function (v) { return v === null || v === undefined || !isFinite(v) ? "" : fmtNum(Math.round(v)); };
+    var pc = function (v) { return v === null || !isFinite(v) ? "" : fmtNum(v * 100, 0) + "%"; };
+    var head1 = '<tr><th class="c-no" rowspan="2"></th><th class="c-date" rowspan="2">Tanggal</th>' + XL_GROUPS.map(function (g) {
+      return '<th class="' + g.cls + '" colspan="' + g.cols.length + '">' + g.title + "</th>";
+    }).join("") + "</tr>";
+    var head2 = "<tr>" + XL_GROUPS.map(function (g) { return g.cols.map(function (c) { return '<th class="' + g.cls + '">' + c[1] + "</th>"; }).join(""); }).join("") + "</tr>";
+    function paramRow(label, vals) {
+      return '<tr class="param"><td class="c-no"></td><td class="c-date">' + label + "</td>" + XL_GROUPS.map(function (g) {
+        return g.cols.map(function (c) { var v = vals[c[0]]; return '<td class="' + g.cls + '">' + (v === undefined ? "" : (v === null ? '<span class="xl-empty">belum diisi</span>' : num(v))) + "</td>"; }).join("");
+      }).join("") + "</tr>";
+    }
+    var cj = 0, ct = 0;
+    var body = paramRow("Target Bulan Ini", { tj: tj, tt: tt }) + paramRow("Data Bulan Lalu", { jual: jl, piutang: pl }) + s.days.map(function (d, i) {
+      var v = d.v; cj += v.jual || 0; ct += v.terima || 0;
+      var tjd = v.jual !== null && tj !== null ? tj / s.dim * d.d : null, ttd = v.terima !== null && tt !== null ? tt / s.dim * d.d : null;
+      var calc = { tj: tjd, ej: tjd ? cj / tjd : null, tt: ttd, et: ttd ? ct / ttd : null, ar: v.piutang !== null && jl ? v.piutang / jl * 30 : null };
+      var cells = XL_GROUPS.map(function (g) {
+        return g.cols.map(function (c) {
+          var k = c[0], out;
+          if (k === "ej" || k === "et") out = pc(calc[k]);
+          else if (k === "ar") out = calc.ar === null ? "" : fmtNum(calc.ar, 1);
+          else if (k in calc) out = num(calc[k]);
+          else out = num(v[k]);
+          return '<td class="' + (k in calc ? "calc" : "") + '">' + out + "</td>";
+        }).join("");
+      }).join("");
+      return '<tr data-i="' + i + '" class="day' + (i === state.dayIdx ? " sel" : "") + (d.filled ? "" : " blank") + '"><td class="c-no">' + d.d + '</td><td class="c-date">' + xlDate(d) + "</td>" + cells + "</tr>";
     }).join("");
+    $("tableTitle").textContent = "LAPORAN DAILY · " + BULAN[s.m - 1].toUpperCase() + " " + s.y;
     var t = $("monthTable");
-    t.innerHTML = head + "<tbody>" + body + "</tbody>";
-    t.querySelectorAll("tbody tr").forEach(function (tr) {
+    t.innerHTML = "<thead>" + head1 + head2 + "</thead><tbody>" + body + "</tbody>";
+    t.querySelectorAll("tbody tr.day").forEach(function (tr) {
       tr.onclick = function () { state.dayIdx = +tr.getAttribute("data-i"); syncDateSel(); showTab("sum"); renderReport(); };
     });
   }

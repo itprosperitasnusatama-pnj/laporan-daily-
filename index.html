@@ -192,16 +192,35 @@ select,input[type=text]{min-height:44px;padding:8px 12px;border:1px solid var(--
 .toast{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:var(--fg);color:#fff;padding:10px 16px;border-radius:10px;font-size:14px;z-index:50;box-shadow:0 10px 30px rgba(0,0,0,.2)}
 
 /* Tabel bulan */
-.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px;background:var(--surface)}
-table.month{border-collapse:collapse;font-size:13px;min-width:1100px;width:100%}
-table.month th,table.month td{padding:8px 10px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
-table.month th{background:var(--brand-soft);color:var(--brand-ink);font-size:12px;position:sticky;top:0}
-table.month th:first-child,table.month td:first-child{text-align:left;position:sticky;left:0;background:var(--surface);z-index:1}
-table.month th:first-child{background:var(--brand-soft)}
-table.month td{font-family:var(--font-mono)}
-table.month tr.sel td{background:#EAF3F8}
-table.month tr{cursor:pointer}
-table.month tr.blank td{color:var(--target)}
+/* Tabel bulan meniru Excel LAPORAN DAILY: header berwarna per kelompok, garis hitam tipis, angka penuh */
+.xl-title{font-family:var(--font-display);font-weight:700;font-size:15px;color:var(--fg);margin-bottom:8px}
+.tablewrap{overflow:auto;max-height:75vh;border:1px solid #000;background:#fff}
+table.month{border-collapse:separate;border-spacing:0;font-family:Calibri,Carlito,"Segoe UI",Arial,sans-serif;font-size:13px;color:#000;min-width:max-content}
+table.month th,table.month td{border-right:1px solid #000;border-bottom:1px solid #000;padding:3px 8px;white-space:nowrap;text-align:right;background:#fff}
+table.month thead th{font-weight:700;text-align:center;white-space:normal;vertical-align:middle;font-size:12px;line-height:1.2;position:sticky;z-index:2}
+table.month thead tr:first-child th{top:0;height:26px}
+table.month thead tr:nth-child(2) th{top:26px;min-width:120px;height:46px}
+table.month .c-no{min-width:32px;width:32px;text-align:center;color:#444;position:sticky;left:0;z-index:3}
+table.month .c-date{min-width:110px;text-align:right;position:sticky;left:32px;z-index:3}
+table.month thead .c-no,table.month thead .c-date{z-index:4;background:#fff}
+table.month .g-jual{background:#FFC000}
+table.month .g-terima{background:#00B050;color:#fff}
+table.month .g-piut{background:#92D050}
+table.month .g-stock{background:#00B0F0}
+table.month .g-hutang{background:#F4B183}
+table.month .g-klaim{background:#FFD966}
+table.month .g-nota{background:#FFFF00}
+table.month tr.param td{font-weight:700}
+table.month tr.param td.c-date{text-align:left}
+.xl-empty{font-weight:400;font-style:italic;font-size:11px;opacity:.75}
+table.month td.calc{color:#1F3864}
+table.month tbody tr.day{cursor:pointer}
+table.month tbody tr.day:hover td{background:#F2F7FB}
+table.month tbody tr.sel td{background:#DDEBF7}
+.formula-help{margin-top:12px;background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:14px 16px;font-size:14px}
+.formula-help h3{font-size:14px;margin-bottom:6px;color:var(--brand)}
+.formula-help ul{margin:0;padding-left:18px}
+.formula-help li{margin:4px 0}
 
 footer{padding:20px 0 calc(20px + env(safe-area-inset-bottom,0px));font-size:12px;color:var(--muted);text-align:center}
 
@@ -328,7 +347,7 @@ footer{padding:20px 0 calc(20px + env(safe-area-inset-bottom,0px));font-size:12p
 
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" id="tabSum" aria-selected="true" type="button">Ringkasan</button>
-      <button class="tab" role="tab" id="tabTable" aria-selected="false" type="button">Tabel bulan ini</button>
+      <button class="tab" role="tab" id="tabTable" aria-selected="false" type="button">Tabel Excel</button>
     </div>
 
     <div id="viewSum">
@@ -342,8 +361,18 @@ footer{padding:20px 0 calc(20px + env(safe-area-inset-bottom,0px));font-size:12p
     </div>
 
     <div id="viewTable" hidden>
+      <div class="xl-title" id="tableTitle"></div>
       <div class="tablewrap"><table class="month" id="monthTable"></table></div>
-      <p class="muted" style="font-size:13px;margin-top:8px">Ketuk satu baris untuk membuka ringkasan tanggal itu.</p>
+      <p class="muted" style="font-size:13px;margin-top:8px">Susunan dan warna sama dengan Excel LAPORAN DAILY. Angka berwarna biru tua dihitung otomatis. Ketuk satu baris untuk membuka ringkasan tanggal itu.</p>
+      <div class="formula-help">
+        <h3>Cara menghitung kolom otomatis</h3>
+        <ul>
+          <li><b>Target penjualan</b> = target sebulan ÷ jumlah hari dalam bulan × tanggal. Contoh: target Rp 3,1 M, Desember 31 hari, maka tanggal 3 targetnya Rp 300 jt.</li>
+          <li><b>Realisasi vs target</b> = total penjualan dari tanggal 1 sampai hari itu ÷ target hari itu. Contoh: total Rp 338 jt ÷ Rp 300 jt = 113%.</li>
+          <li><b>Target dan realisasi penerimaan piutang</b> dihitung dengan cara yang sama.</li>
+          <li><b>AR Days</b> = sisa piutang ÷ penjualan bulan lalu × 30. Contoh: Rp 15,7 M ÷ Rp 2,8 M × 30 = 168,6 hari.</li>
+        </ul>
+      </div>
     </div>
   </section>
 </main>
