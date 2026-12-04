@@ -34,7 +34,8 @@
   var FIELD = {}; FIELDS.forEach(function (f) { FIELD[f.key] = f; });
   var SECTIONS = {
     stock: ["dry", "frozen", "rdry", "rfrozen", "bs", "sklaim"],
-    hutang: ["hutang", "rbeli", "klaiman", "cair"],
+    hutang: ["hutang", "rbeli"],
+    klaim: ["klaiman", "cair"],
     nota: ["notaKirim", "notaBalik"]
   };
   var PARAMS = [
@@ -242,7 +243,7 @@
   function noVal(t) { return '<span class="empty">' + (t || "–") + "</span>"; }
 
   /* Blok penjualan / penerimaan. mode "day" atau "month". */
-  function salesSection(title, icon, b, mode, label, extraRows) {
+  function salesSection(title, icon, b, mode, label, extraRows, tailRows) {
     var noTarget = b.target === null, rows = [];
     var big, cap, barTitle, bar;
     if (mode === "day") {
@@ -268,6 +269,7 @@
       rows.push(row("Sisa target", b.remain <= 0 ? '<span style="color:var(--ok)">Tercapai</span>' : rp(b.remain), b.remain > 0 ? rpFull(b.remain) : ""));
       if (b.remain > 0 && b.left > 0) rows.push(row("Perlu per hari (" + b.left + " hari lagi)", rp(b.needPerDay), rpFull(b.needPerDay)));
     }
+    (tailRows || []).forEach(function (r) { rows.push(r); });
     return '<section class="sec"><h3>' + icon + esc(title) + "</h3>" +
       '<div class="big"><span class="val">' + big + '</span><span class="cap">' + cap + "</span></div>" +
       '<div class="bartitle">' + barTitle + "</div>" + pctBar(bar) +
@@ -321,10 +323,14 @@
     piutang: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 8v4l3 3"/><circle cx="12" cy="12" r="9"/></svg>',
     stock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8 12 3 3 8v8l9 5 9-5z"/><path d="m3 8 9 5 9-5"/><path d="M12 13v8"/></svg>',
     hutang: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16v16H4z"/><path d="M8 9h8M8 13h8M8 17h5"/></svg>',
+    klaim: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><circle cx="8" cy="8" r="1.5"/></svg>',
     nota: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2h9l5 5v15H6z"/><path d="M14 2v6h6"/></svg>',
     chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/></svg>'
   };
 
+  function jualLaluRow(P) {
+    return row("Penjualan bulan lalu", P.jualLalu.v === null ? noVal("belum diisi") : rp(P.jualLalu.v), rpFull(P.jualLalu.v));
+  }
   function filledIdx(s) { var out = []; s.days.forEach(function (d, i) { if (d.filled) out.push(i); }); return out; }
 
   function arRow(P, now, before) {
@@ -367,13 +373,14 @@
       html =
         '<header class="rhead"><img src="logo-mark.png" alt="" width="40" height="50"><div><h2>Laporan Bulanan · ' + esc(BULAN[s.m - 1] + " " + s.y) + '</h2><div class="sub">Data s.d. ' + esc(longDate(R.day)) + '</div></div><div class="day">Hari terisi<b>' + fi.length + "/" + s.dim + "</b></div></header>" +
         '<div class="rbody">' +
-        salesSection("Penjualan", IC.jual, R.jual, "month", "total bulan ini", bestWorst("jual")) +
+        salesSection("Penjualan", IC.jual, R.jual, "month", "total bulan ini", bestWorst("jual"), [jualLaluRow(R.P)]) +
         salesSection("Penerimaan piutang", IC.terima, R.terima, "month", "total diterima bulan ini", bestWorst("terima")) +
         '<div class="stack"><section class="sec"><h3>' + IC.piutang + 'Piutang</h3><table class="kv">' + piutRow + arRow(R.P, cur.piutang, null) +
-        row("Sisa piutang bulan lalu", rp(R.P.piutangLalu.v), rpFull(R.P.piutangLalu.v)) + row("Penjualan bulan lalu", rp(R.P.jualLalu.v), rpFull(R.P.jualLalu.v)) + "</table></section>" +
-        listSection("Nota (posisi akhir)", IC.nota, SECTIONS.nota, cur, baseCmp) + "</div>" +
+        row("Sisa piutang bulan lalu", rp(R.P.piutangLalu.v), rpFull(R.P.piutangLalu.v)) + "</table></section>" +
+        listSection("Nota (posisi akhir)", IC.nota, SECTIONS.nota, cur, baseCmp) +
+        listSection("Klaim", IC.klaim, SECTIONS.klaim, cur, baseCmp, { klaiman: "Sisa klaiman (posisi akhir)", cair: "Pencairan klaiman (total bulan)" }) + "</div>" +
         '<div class="stack">' + listSection("Stock (posisi akhir)", IC.stock, SECTIONS.stock, cur, baseCmp) +
-        listSection("Hutang & klaim (posisi akhir)", IC.hutang, SECTIONS.hutang, cur, baseCmp, { cair: "Pencairan klaiman (total bulan)" }) + "</div>" +
+        listSection("Hutang (posisi akhir)", IC.hutang, SECTIONS.hutang, cur, baseCmp) + "</div>" +
         chartBlock("Penjualan kumulatif", s, last, "jual", R.jual.target) +
         chartBlock("Penerimaan piutang kumulatif", s, last, "terima", R.terima.target) +
         "</div>";
@@ -385,14 +392,14 @@
       html =
         '<header class="rhead"><img src="logo-mark.png" alt="" width="40" height="50"><div><h2>Laporan Harian</h2><div class="sub">' + esc(longDate(R.day)) + '</div></div><div class="day">Hari ke<b>' + R.day.d + "/" + s.dim + "</b></div></header>" +
         '<div class="rbody">' +
-        salesSection("Penjualan", IC.jual, R.jual, "day", "penjualan hari ini") +
+        salesSection("Penjualan", IC.jual, R.jual, "day", "penjualan hari ini", null, [jualLaluRow(R.P)]) +
         salesSection("Penerimaan piutang", IC.terima, R.terima, "day", "diterima hari ini") +
         '<div class="stack"><section class="sec"><h3>' + IC.piutang + 'Piutang</h3><table class="kv">' +
         row("Sisa piutang", R.day.v.piutang === null ? noVal() : rp(R.day.v.piutang), rpFull(R.day.v.piutang), deltaHtml(FIELD.piutang, R.day.v.piutang, pv ? pv.piutang : null)) +
         arRow(R.P, R.day.v.piutang, pv ? pv.piutang : null) +
-        row("Sisa piutang bulan lalu", rp(R.P.piutangLalu.v), rpFull(R.P.piutangLalu.v)) + row("Penjualan bulan lalu", rp(R.P.jualLalu.v), rpFull(R.P.jualLalu.v)) + "</table></section>" +
-        listSection("Nota", IC.nota, SECTIONS.nota, R.day.v, pv) + "</div>" +
-        '<div class="stack">' + listSection("Stock", IC.stock, SECTIONS.stock, R.day.v, pv) + listSection("Hutang & klaim", IC.hutang, SECTIONS.hutang, R.day.v, pv) + "</div>" +
+        row("Sisa piutang bulan lalu", rp(R.P.piutangLalu.v), rpFull(R.P.piutangLalu.v)) + "</table></section>" +
+        listSection("Nota", IC.nota, SECTIONS.nota, R.day.v, pv) + listSection("Klaim", IC.klaim, SECTIONS.klaim, R.day.v, pv) + "</div>" +
+        '<div class="stack">' + listSection("Stock", IC.stock, SECTIONS.stock, R.day.v, pv) + listSection("Hutang", IC.hutang, SECTIONS.hutang, R.day.v, pv) + "</div>" +
         chartBlock("Penjualan kumulatif", s, state.dayIdx, "jual", R.jual.target) +
         chartBlock("Penerimaan piutang kumulatif", s, state.dayIdx, "terima", R.terima.target) +
         "</div>";
