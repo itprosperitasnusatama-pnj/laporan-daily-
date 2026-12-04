@@ -8,7 +8,6 @@ import copy
 import sys
 
 import openpyxl
-from openpyxl.comments import Comment
 from openpyxl.styles import Alignment, Font, PatternFill
 
 INPUT_FILL = PatternFill("solid", fgColor="FFF2CC")
@@ -25,6 +24,7 @@ def perbaiki_sheet(ws):
     # Baris parameter bulanan
     ws["B4"] = "Target Bulan Ini"
     ws["B5"] = "Data Bulan Lalu"
+    # Catatan sel tidak dipakai (ExcelJS di web gagal membaca komentar); petunjuk ada di sheet "Cara Isi".
     for addr, note in {
         "D4": "Isi TARGET PENJUALAN untuk satu bulan penuh.",
         "G4": "Isi TARGET PENERIMAAN PIUTANG untuk satu bulan penuh.",
@@ -34,7 +34,6 @@ def perbaiki_sheet(ws):
         c = ws[addr]
         c.fill = INPUT_FILL
         c.number_format = ws["C6"].number_format
-        c.comment = Comment(note, "IT PNJ")
 
     ws["D2"] = "TARGET PENJUALAN\n(s.d. hari ini)"
     ws["E2"] = "REALISASI VS TARGET\n(kumulatif)"

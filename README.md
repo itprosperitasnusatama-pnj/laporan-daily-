@@ -5,7 +5,7 @@ Live: https://itprosperitasnusatama-pnj.github.io/laporan-daily-/
 Web ringkasan Laporan Daily. Accounting meng-import file Excel **LAPORAN DAILY** atau mengisi angka per tanggal lewat **Isi data manual**, lalu web langsung membuat ringkasan harian atau bulanan dalam satu halaman landscape: penjualan, penerimaan piutang, sisa piutang, AR Days, stock, hutang, klaim, dan nota, lengkap dengan pencapaian target dan perubahan dibanding hari sebelumnya.
 
 - Semua proses di browser. File Excel **tidak diunggah** ke server mana pun.
-- Hasil disimpan lewat **Lihat gambar** atau **Unduh gambar (PNG)**, selalu satu gambar utuh, atau **Unduh Excel**: sheet "Ringkasan" (angka laporan yang tampil) dan sheet bulan berformat LAPORAN DAILY dengan rumus yang benar (bisa di-import lagi).
+- Hasil disimpan lewat **Lihat gambar** atau **Unduh gambar (PNG)**, selalu satu gambar utuh, atau **Unduh Excel**: sheet "Ringkasan" (angka laporan yang tampil) dan sheet bulan yang diisi ke template LAPORAN DAILY (format, warna, dan merge sama dengan file accounting, rumus sudah diperbaiki, bisa di-import lagi).
 - Import terakhir, data input manual, dan isian target tersimpan di browser perangkat itu (localStorage). Data manual tidak pindah ke perangkat lain.
 - Tambahkan `?debug=1` di URL untuk log di console.
 
@@ -45,4 +45,4 @@ Tanpa `--kosong`, isian yang sudah ada dipertahankan (untuk memperbaiki file yan
 
 ## Pustaka
 
-`vendor/xlsx.full.min.js` (SheetJS 0.18.5, Apache-2.0) dan `vendor/html2canvas.min.js` (1.4.1, MIT) disimpan lokal, tanpa CDN.
+`vendor/xlsx.full.min.js` (SheetJS 0.18.5, Apache-2.0), `vendor/html2canvas.min.js` (1.4.1, MIT), dan `vendor/exceljs.min.js` (ExcelJS 4.4.0, MIT, dimuat saat Unduh Excel) disimpan lokal, tanpa CDN.
