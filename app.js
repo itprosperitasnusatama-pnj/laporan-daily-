@@ -7,6 +7,7 @@
   var STORE_MANUAL = "ld.manual.v1";
   var STORE_SOURCE = "ld.source";
   var STORE_PARAM = "ld.params.v1.";
+  var STORE_FILE = "ld.lastFile.v1";
   var DEBUG = /[?&]debug=1/.test(location.search);
   function log() { if (DEBUG && window.console) console.log.apply(console, ["[LaporanDaily]"].concat([].slice.call(arguments))); }
 
@@ -132,7 +133,8 @@
     if (cols.jual === undefined || cols.terima === undefined) { log("sheet dilewati", name, cols); return null; }
     if (dateCol < 0) dateCol = cols.jual - 1;
 
-    var days = [], params = { targetJual: null, targetTerima: null, jualLalu: null, piutangLalu: null };
+    var days = [], params = { targetJual: null, targetTerima: null, jualLalu: null, piutangLalu: null }, pcells = {};
+    var A = function (r, c) { return XLSX.utils.encode_cell({ r: r, c: c }); };
     for (r = hdrRow + 1; r <= range.e.r; r++) {
       var dt = dateAt(ws, r, dateCol);
       if (dt) {
@@ -142,22 +144,25 @@
         continue;
       }
       var lblCell = cellAt(ws, r, dateCol), lbl = lblCell && lblCell.t === "s" ? norm(lblCell.v) : "";
-      if (!lbl) continue;
-      if (lbl.indexOf("TARGET") === 0) {
-        if (tJualCol >= 0) params.targetJual = numAt(ws, r, tJualCol);
-        if (tTerimaCol >= 0) params.targetTerima = numAt(ws, r, tTerimaCol);
+      /* Baris target: berlabel "Target ..." atau tanpa label tepat di bawah judul kolom (angka di kolom TARGET). */
+      var tgtRow = lbl.indexOf("TARGET") === 0 ||
+        (!lbl && !days.length && ((tJualCol >= 0 && numAt(ws, r, tJualCol) !== null) || (tTerimaCol >= 0 && numAt(ws, r, tTerimaCol) !== null)));
+      if (tgtRow) {
+        if (tJualCol >= 0) { params.targetJual = numAt(ws, r, tJualCol); pcells.targetJual = A(r, tJualCol); }
+        if (tTerimaCol >= 0) { params.targetTerima = numAt(ws, r, tTerimaCol); pcells.targetTerima = A(r, tTerimaCol); }
       }
+      if (!lbl) continue;
       if (lbl.indexOf("BULAN LALU") >= 0 || lbl.indexOf("BLN LALU") >= 0) {
         var isJual = lbl.indexOf("PENJUALAN") >= 0, isPiut = lbl.indexOf("PIUTANG") >= 0, both = !isJual && !isPiut;
-        if (isJual || both) { var a = numAt(ws, r, cols.jual); if (a !== null) params.jualLalu = a; }
-        if (isPiut || both) { var b = numAt(ws, r, cols.piutang); if (b !== null) params.piutangLalu = b; }
+        if (isJual || both) { var a = numAt(ws, r, cols.jual); pcells.jualLalu = A(r, cols.jual); if (a !== null) params.jualLalu = a; }
+        if ((isPiut || both) && cols.piutang !== undefined) { var b = numAt(ws, r, cols.piutang); pcells.piutangLalu = A(r, cols.piutang); if (b !== null) params.piutangLalu = b; }
       }
     }
     if (!days.length) return null;
     var y = days[0].y, m = days[0].m;
     days = days.filter(function (d) { return d.y === y && d.m === m; }).sort(function (a, b) { return a.d - b.d; });
     var missing = FIELDS.filter(function (f) { return cols[f.key] === undefined; }).map(function (f) { return f.label; });
-    return { name: name, y: y, m: m, dim: new Date(y, m, 0).getDate(), days: days, params: params, missing: missing };
+    return { name: name, y: y, m: m, dim: new Date(y, m, 0).getDate(), days: days, params: params, pcells: pcells, missing: missing };
   }
 
   function parseWorkbook(buf) {
@@ -445,11 +450,12 @@
 
   /* Tabel bulan: susunan dan warna sama dengan Excel LAPORAN DAILY (kolom B sampai V). */
   var XL_GROUPS = [
-    { title: "PENJUALAN", cls: "g-jual", cols: [["jual", "PENJUALAN"], ["tj", "TARGET PENJUALAN"], ["ej", "REALISASI VS TARGET"]] },
-    { title: "PENERIMAAN PIUTANG", cls: "g-terima", cols: [["terima", "PENERIMAAN PIUTANG"], ["tt", "TARGET PENERIMAAN PIUTANG"], ["et", "REALISASI VS TARGET"]] },
+    { title: "PENJUALAN", cls: "g-jual", cols: [["jual", "PENJUALAN"], ["aj", "AKUMULASI"], ["tj", "TARGET PENJUALAN"], ["ej", "REALISASI VS TARGET"]] },
+    { title: "PENERIMAAN PIUTANG", cls: "g-terima", cols: [["terima", "PENERIMAAN PIUTANG"], ["at", "AKUMULASI"], ["tt", "TARGET PENERIMAAN PIUTANG"], ["et", "REALISASI VS TARGET"]] },
     { title: "PIUTANG", cls: "g-piut", cols: [["piutang", "SISA PIUTANG"], ["ar", "AR Days"]] },
     { title: "STOCK", cls: "g-stock", cols: [["dry", "SISA STOCK DRY"], ["frozen", "SISA STOCK FROZEN"], ["rdry", "SISA STOCK RETUR DRY"], ["rfrozen", "SISA STOCK RETUR FROZEN"], ["bs", "SISA STOCK BS"], ["sklaim", "SISA STOCK KLAIM"]] },
-    { title: "HUTANG", cls: "g-hutang", cols: [["hutang", "SISA HUTANG"], ["rbeli", "SISA RETUR PEMBELIAN"], ["klaiman", "SISA KLAIMAN", "g-klaim"], ["cair", "PENCAIRAN KLAIMAN", "g-klaim"]] },
+    { title: "HUTANG", cls: "g-hutang", cols: [["hutang", "SISA HUTANG"], ["rbeli", "SISA RETUR PEMBELIAN"]] },
+    { title: "KLAIMAN", cls: "g-klaim", cols: [["klaiman", "SISA KLAIMAN"], ["cair", "PENCAIRAN KLAIMAN"]] },
     { title: "TOTAL NOTA", cls: "g-nota", cols: [["notaKirim", "NOTA YANG BELUM TERKIRIM"], ["notaBalik", "NOTA YANG BELUM BALIK"]] }
   ];
   var MON_XL = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -478,10 +484,10 @@
       }).join("") + "</tr>";
     }
     var cj = 0, ct = 0;
-    var body = paramRow("Target Bulan Ini", { tj: tj, tt: tt }) + paramRow("Data Bulan Lalu", { jual: jl, piutang: pl }) + s.days.map(function (d, i) {
+    var body = paramRow("Target Bulan Ini", { tj: tj, tt: tt }) + paramRow("Penjualan Bln Lalu", { jual: jl }) + paramRow("Sisa Piutang bln lalu", { piutang: pl }) + s.days.map(function (d, i) {
       var v = d.v; cj += v.jual || 0; ct += v.terima || 0;
       var tjd = v.jual !== null && tj !== null ? tj / s.dim * d.d : null, ttd = v.terima !== null && tt !== null ? tt / s.dim * d.d : null;
-      var calc = { tj: tjd, ej: tjd ? cj / tjd : null, tt: ttd, et: ttd ? ct / ttd : null, ar: v.piutang !== null && jl ? v.piutang / jl * 30 : null };
+      var calc = { aj: v.jual !== null ? cj : null, at: v.terima !== null ? ct : null, tj: tjd, ej: tjd ? cj / tjd : null, tt: ttd, et: ttd ? ct / ttd : null, ar: v.piutang !== null && jl ? v.piutang / jl * 30 : null };
       var cells = XL_GROUPS.map(function (g) {
         return g.cols.map(function (c) {
           var k = c[0], out;
@@ -604,7 +610,9 @@
   /* ---------- Excel ---------- */
   /* Sheet bulan diisi ke template LAPORAN DAILY (format accounting, rumus sudah diperbaiki) sehingga bisa di-import lagi.
      Sheet "Ringkasan" berisi angka laporan yang sedang tampil (harian atau bulanan). */
-  var XCOL = { jual: "C", terima: "F", piutang: "I", dry: "K", frozen: "L", rdry: "M", rfrozen: "N", bs: "O", sklaim: "P", hutang: "Q", rbeli: "R", klaiman: "S", cair: "T", notaKirim: "U", notaBalik: "V" };
+  /* Kolom template = format accounting 24 kolom (dengan AKUMULASI). Parameter: E3, I3, C4, K5. */
+  var XCOL = { jual: "C", terima: "G", piutang: "K", dry: "M", frozen: "N", rdry: "O", rfrozen: "P", bs: "Q", sklaim: "R", hutang: "S", rbeli: "T", klaiman: "U", cair: "V", notaKirim: "W", notaBalik: "X" };
+  var XPARAM = { targetJual: "E3", targetTerima: "I3", jualLalu: "C4", piutangLalu: "K5" };
   var FMT_RP = "#,##0", FMT_PCT = "0%", FMT_DAY = "0.0";
 
   function summaryData(s) {
@@ -659,25 +667,40 @@
   /* Isi template LAPORAN DAILY (format, warna, merge, rumus sama dengan file accounting, rumus sudah diperbaiki). */
   function fillMonthSheet(ws, s) {
     var P = getParams(s), first = 6, maxRow = 36;
-    var tj = P.targetJual.v, tt = P.targetTerima.v, jl = P.jualLalu.v, pl = P.piutangLalu.v;
-    ws.getCell("D4").value = tj; ws.getCell("G4").value = tt; ws.getCell("C5").value = jl; ws.getCell("I5").value = pl;
+    var tj = P.targetJual.v, tt = P.targetTerima.v, jl = P.jualLalu.v;
+    PARAMS.forEach(function (p) { ws.getCell(XPARAM[p.key]).value = P[p.key].v; });
     var cj = 0, ct = 0, fv = function (f, v) { return { formula: f, result: v === null || v === undefined || !isFinite(v) ? "" : v }; };
     for (var r = first; r <= maxRow; r++) {
       var d = s.days[r - first], row = ws.getRow(r);
-      if (!d) { for (var c = 1; c <= 22; c++) row.getCell(c).value = null; continue; }
+      if (!d) { for (var c = 1; c <= 24; c++) row.getCell(c).value = null; continue; }
       var v = d.v;
       row.getCell("B").value = new Date(Date.UTC(d.y, d.m - 1, d.d));
       FIELDS.forEach(function (f) { row.getCell(XCOL[f.key]).value = v[f.key]; });
       cj += v.jual || 0; ct += v.terima || 0;
       var tjd = v.jual !== null && tj !== null ? tj / s.dim * d.d : null, ttd = v.terima !== null && tt !== null ? tt / s.dim * d.d : null;
       row.getCell("A").value = fv('IF(B' + r + '="","",DAY(B' + r + '))', d.d);
-      row.getCell("D").value = fv('IF(OR(C' + r + '="",$D$4=""),"",$D$4/DAY(EOMONTH(B' + r + ',0))*A' + r + ')', tjd);
-      row.getCell("E").value = fv('IF(OR(D' + r + '="",D' + r + '=0),"",SUM(C$' + first + ':C' + r + ')/D' + r + ')', tjd ? cj / tjd : null);
-      row.getCell("G").value = fv('IF(OR(F' + r + '="",$G$4=""),"",$G$4/DAY(EOMONTH(B' + r + ',0))*A' + r + ')', ttd);
-      row.getCell("H").value = fv('IF(OR(G' + r + '="",G' + r + '=0),"",SUM(F$' + first + ':F' + r + ')/G' + r + ')', ttd ? ct / ttd : null);
-      row.getCell("J").value = fv('IF(OR(I' + r + '="",$C$5="",$C$5=0),"",I' + r + '/$C$5*30)', v.piutang !== null && jl ? v.piutang / jl * 30 : null);
+      row.getCell("D").value = fv('IF(C' + r + '="","",SUM(C$' + first + ':C' + r + '))', v.jual !== null ? cj : null);
+      row.getCell("E").value = fv('IF(OR(C' + r + '="",$E$3=""),"",$E$3/DAY(EOMONTH(B' + r + ',0))*A' + r + ')', tjd);
+      row.getCell("F").value = fv('IF(OR(E' + r + '="",E' + r + '=0),"",D' + r + '/E' + r + ')', tjd ? cj / tjd : null);
+      row.getCell("H").value = fv('IF(G' + r + '="","",SUM(G$' + first + ':G' + r + '))', v.terima !== null ? ct : null);
+      row.getCell("I").value = fv('IF(OR(G' + r + '="",$I$3=""),"",$I$3/DAY(EOMONTH(B' + r + ',0))*A' + r + ')', ttd);
+      row.getCell("J").value = fv('IF(OR(I' + r + '="",I' + r + '=0),"",H' + r + '/I' + r + ')', ttd ? ct / ttd : null);
+      row.getCell("L").value = fv('IF(OR(K' + r + '="",$C$4="",$C$4=0),"",K' + r + '/$C$4*30)', v.piutang !== null && jl ? v.piutang / jl * 30 : null);
     }
     ws.name = sheetTitle(s);
+  }
+  /* File asli accounting: semua isi, rumus dan format dibiarkan. Hanya parameter yang diisi di web
+     (dan kosong di file) yang ditulis ke selnya. */
+  function fillOriginal(wb, s) {
+    var ws = wb.getWorksheet(s.name);
+    if (!ws) throw new Error("Sheet " + s.name + " tidak ada di file asli");
+    var P = getParams(s);
+    PARAMS.forEach(function (p) {
+      var addr = s.pcells && s.pcells[p.key];
+      if (addr && P[p.key].src === "web" && P[p.key].v !== null) ws.getCell(addr).value = P[p.key].v;
+    });
+    var old = wb.getWorksheet("Ringkasan");
+    if (old) wb.removeWorksheet(old.id);
   }
   function addSummarySheet(wb, s) {
     var D = summaryData(s), ws = wb.addWorksheet("Ringkasan", { views: [{ showGridLines: false }] });
@@ -700,18 +723,38 @@
       [1, 2, 3, 4].forEach(function (c) { row.getCell(c).border = { bottom: { style: "hair", color: { argb: "FFD5E0E7" } } }; });
     });
   }
-  function downloadExcel() {
-    var s = state.data.sheets[state.sheetIdx];
-    return (typeof ExcelJS === "undefined" ? loadScript("vendor/exceljs.min.js") : Promise.resolve())
-      .then(function () { return fetch(TEMPLATE_URL); })
+  function bytesToB64(u) { var out = "", step = 0x8000; for (var i = 0; i < u.length; i += step) out += String.fromCharCode.apply(null, u.subarray(i, i + step)); return btoa(out); }
+  function b64ToBytes(b) { var bin = atob(b), u = new Uint8Array(bin.length); for (var i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i); return u; }
+  function originalFile() {
+    if (!state.data || state.data.source !== "excel" || state.data.sample) return null;
+    if (state.origBuf) return state.origBuf;
+    try { var b = localStorage.getItem(STORE_FILE); if (b) { state.origBuf = b64ToBytes(b); return state.origBuf; } } catch (e) { log("file asli tidak bisa dibaca", e); }
+    return null;
+  }
+  function buildFromTemplate(s) {
+    return fetch(TEMPLATE_URL)
       .then(function (r) { if (!r.ok) throw new Error("Template tidak ditemukan (HTTP " + r.status + ")"); return r.arrayBuffer(); })
       .then(function (buf) { var wb = new ExcelJS.Workbook(); return wb.xlsx.load(buf).then(function () { return wb; }); })
       .then(function (wb) {
         var ws = wb.getWorksheet(TEMPLATE_SHEET);
         if (!ws) throw new Error("Sheet template tidak ditemukan");
-        var howTo = wb.getWorksheet("Cara Isi");
-        if (howTo) wb.removeWorksheet(howTo.id);
+        wb.worksheets.slice().forEach(function (w) { if (w !== ws) wb.removeWorksheet(w.id); });
         fillMonthSheet(ws, s);
+        return wb;
+      });
+  }
+  function buildFromOriginal(buf, s) {
+    var wb = new ExcelJS.Workbook();
+    return wb.xlsx.load(buf).then(function () { fillOriginal(wb, s); return wb; });
+  }
+  function downloadExcel() {
+    var s = state.data.sheets[state.sheetIdx], orig = originalFile();
+    return (typeof ExcelJS === "undefined" ? loadScript("vendor/exceljs.min.js") : Promise.resolve())
+      .then(function () {
+        if (!orig) return buildFromTemplate(s);
+        return buildFromOriginal(orig, s).catch(function (e) { log("file asli gagal dipakai, pakai template", e); return buildFromTemplate(s); });
+      })
+      .then(function (wb) {
         addSummarySheet(wb, s);
         wb.calcProperties = { fullCalcOnLoad: true };
         wb.views = [{ x: 0, y: 0, width: 20000, height: 12000, firstSheet: 0, activeTab: wb.worksheets.length - 1, visibility: "visible" }];
@@ -719,7 +762,6 @@
       })
       .then(function (out) { download(new Blob([out], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), fileBase() + ".xlsx"); });
   }
-
 
   /* ---------- Toast ---------- */
   var toastTimer = null;
@@ -749,6 +791,11 @@
     catch (e) { log(e); showImportError("File tidak bisa dibuka sebagai Excel. Kalau file diberi password, buka di Excel lalu simpan tanpa password."); return; }
     if (!sheets.length) { showImportError("Tidak ada sheet berformat Laporan Daily. Pastikan ada kolom Tanggal, PENJUALAN, dan PENERIMAAN PIUTANG."); return; }
     state.data = { fileName: name, importedAt: Date.now(), sheets: sheets, sample: !!sample, source: "excel" };
+    state.origBuf = sample ? null : buf;
+    if (!sample) {
+      try { localStorage.setItem(STORE_FILE, bytesToB64(buf)); }
+      catch (e) { log("file asli tidak disimpan (terlalu besar?)", e); try { localStorage.removeItem(STORE_FILE); } catch (e2) { log(e2); } }
+    }
     if (!sample) { try { localStorage.setItem(STORE_SOURCE, "excel"); } catch (e) { log(e); } }
     state.sheetIdx = sheets.length - 1;
     for (var i = sheets.length - 1; i >= 0; i--) { if (sheets[i].days.some(function (d) { return d.filled; })) { state.sheetIdx = i; break; } }
