@@ -340,14 +340,6 @@
   }
   function filledIdx(s) { var out = []; s.days.forEach(function (d, i) { if (d.filled) out.push(i); }); return out; }
 
-  function arRow(P, now, before) {
-    var jl = P.jualLalu.v;
-    var a = now !== null && now !== undefined && jl ? now / jl * 30 : null;
-    var b = before !== null && before !== undefined && jl ? before / jl * 30 : null;
-    var d = a !== null && b !== null ? deltaHtml({ unit: "n" }, Math.round(a * 10) / 10, Math.round(b * 10) / 10, "down").replace(/(▲|▼) ([\d.,]+)/, "$1 $2 hr") : "";
-    return row("AR Days", a === null ? noVal(jl ? "–" : "isi penjualan bln lalu") : fmtNum(a, 1) + " hari", "", d);
-  }
-
   function chartBlock(title, s, idx, key, target) {
     return '<section class="sec chartsec"><h3>' + IC.chart + esc(title) + '</h3><div class="chart">' + chartSvg(s, idx, key, target) +
       '</div><div class="legend"><span><i></i>Realisasi kumulatif</span>' + (target ? '<span><svg viewBox="0 0 16 4" aria-hidden="true"><line x1="0" y1="2" x2="16" y2="2" stroke="#8A9AA5" stroke-width="2" stroke-dasharray="4 3"/></svg>Target</span>' : "") + '<span><i class="bar"></i>Harian</span></div></section>';
@@ -382,7 +374,7 @@
         '<div class="rbody">' +
         salesSection("Penjualan", IC.jual, R.jual, "month", "total bulan ini", bestWorst("jual"), [jualLaluRow(R.P)]) +
         salesSection("Penerimaan piutang", IC.terima, R.terima, "month", "total diterima bulan ini", bestWorst("terima")) +
-        '<div class="stack"><section class="sec"><h3>' + IC.piutang + 'Piutang</h3><table class="kv">' + piutRow + arRow(R.P, cur.piutang, null) +
+        '<div class="stack"><section class="sec"><h3>' + IC.piutang + 'Piutang</h3><table class="kv">' + piutRow +
         row("Sisa piutang bulan lalu", rp(R.P.piutangLalu.v), rpFull(R.P.piutangLalu.v)) + "</table></section>" +
         listSection("Nota (posisi akhir)", IC.nota, SECTIONS.nota, cur, baseCmp) +
         listSection("Klaim", IC.klaim, SECTIONS.klaim, cur, baseCmp, { klaiman: "Sisa klaiman (posisi akhir)", cair: "Pencairan klaiman (total bulan)" }) + "</div>" +
@@ -403,7 +395,6 @@
         salesSection("Penerimaan piutang", IC.terima, R.terima, "day", "diterima hari ini") +
         '<div class="stack"><section class="sec"><h3>' + IC.piutang + 'Piutang</h3><table class="kv">' +
         row("Sisa piutang", R.day.v.piutang === null ? noVal() : rp(R.day.v.piutang), rpFull(R.day.v.piutang), deltaHtml(FIELD.piutang, R.day.v.piutang, pv ? pv.piutang : null)) +
-        arRow(R.P, R.day.v.piutang, pv ? pv.piutang : null) +
         row("Sisa piutang bulan lalu", rp(R.P.piutangLalu.v), rpFull(R.P.piutangLalu.v)) + "</table></section>" +
         listSection("Nota", IC.nota, SECTIONS.nota, R.day.v, pv) + listSection("Klaim", IC.klaim, SECTIONS.klaim, R.day.v, pv) + "</div>" +
         '<div class="stack">' + listSection("Stock", IC.stock, SECTIONS.stock, R.day.v, pv) + listSection("Hutang", IC.hutang, SECTIONS.hutang, R.day.v, pv) + "</div>" +
@@ -415,8 +406,8 @@
     html += '<div class="rlegend"><b>Arti tanda:</b><span><span class="delta">▲ naik</span> <span class="delta">▼ turun</span> dibanding ' + (state.mode === "month" ? "awal bulan" : "hari sebelumnya") + '</span>' +
       '<span><span class="delta good">hijau</span> = membaik</span><span><span class="delta bad">merah</span> = memburuk, perlu dicek</span>' +
       '<span><span class="delta">abu-abu</span> = netral</span><span><span class="delta">tetap</span> = tidak berubah</span>' +
-      '<span class="rl-note">Untuk sisa piutang, AR Days, hutang, klaim, stock retur/BS/klaim dan nota: turun = hijau, naik = merah.</span></div>';
-    html += '<div class="rfoot"><span>' + esc(foot) + " Target harian = target sebulan ÷ " + s.dim + " hari. AR Days = sisa piutang ÷ penjualan bulan lalu × 30.</span><span>PT Prosperitas Nusatama Jaya</span></div>";
+      '<span class="rl-note">Untuk sisa piutang, hutang, klaim, stock retur/BS/klaim dan nota: turun = hijau, naik = merah.</span></div>';
+    html += '<div class="rfoot"><span>' + esc(foot) + " Target harian = target sebulan ÷ " + s.dim + " hari.</span><span>PT Prosperitas Nusatama Jaya</span></div>";
     $("report").innerHTML = html;
     fitReport();
     renderNotice(s, R);
@@ -439,7 +430,7 @@
     if (state.mode !== "month" && !R.day.filled) msgs.push("Tanggal " + shortDate(R.day) + " belum diisi di Excel.");
     if (state.mode === "month" && !R.day.filled) msgs.push("Belum ada tanggal yang terisi di bulan ini.");
     var miss = PARAMS.filter(function (p) { return R.P[p.key].v === null; }).map(function (p) { return p.label.toLowerCase(); });
-    if (miss.length) msgs.push("Belum ada " + miss.join(", ") + ". Pencapaian target dan AR Days belum bisa dihitung.");
+    if (miss.length) msgs.push("Belum ada " + miss.join(", ") + ". Sebagian angka belum bisa dihitung.");
     if (s.missing.length) msgs.push("Kolom tidak ditemukan di Excel: " + s.missing.join(", ") + ".");
     var n = $("notice");
     if (!msgs.length) { n.hidden = true; n.innerHTML = ""; return; }
@@ -452,7 +443,7 @@
   var XL_GROUPS = [
     { title: "PENJUALAN", cls: "g-jual", cols: [["jual", "PENJUALAN"], ["aj", "AKUMULASI"], ["tj", "TARGET PENJUALAN"], ["ej", "REALISASI VS TARGET"]] },
     { title: "PENERIMAAN PIUTANG", cls: "g-terima", cols: [["terima", "PENERIMAAN PIUTANG"], ["at", "AKUMULASI"], ["tt", "TARGET PENERIMAAN PIUTANG"], ["et", "REALISASI VS TARGET"]] },
-    { title: "PIUTANG", cls: "g-piut", cols: [["piutang", "SISA PIUTANG"], ["ar", "AR Days"]] },
+    { title: "PIUTANG", cls: "g-piut", cols: [["piutang", "SISA PIUTANG"]] },
     { title: "STOCK", cls: "g-stock", cols: [["dry", "SISA STOCK DRY"], ["frozen", "SISA STOCK FROZEN"], ["rdry", "SISA STOCK RETUR DRY"], ["rfrozen", "SISA STOCK RETUR FROZEN"], ["bs", "SISA STOCK BS"], ["sklaim", "SISA STOCK KLAIM"]] },
     { title: "HUTANG", cls: "g-hutang", cols: [["hutang", "SISA HUTANG"], ["rbeli", "SISA RETUR PEMBELIAN"]] },
     { title: "KLAIMAN", cls: "g-klaim", cols: [["klaiman", "SISA KLAIMAN"], ["cair", "PENCAIRAN KLAIMAN"]] },
@@ -487,12 +478,11 @@
     var body = paramRow("Target Bulan Ini", { tj: tj, tt: tt }) + paramRow("Penjualan Bln Lalu", { jual: jl }) + paramRow("Sisa Piutang bln lalu", { piutang: pl }) + s.days.map(function (d, i) {
       var v = d.v; cj += v.jual || 0; ct += v.terima || 0;
       var tjd = v.jual !== null && tj !== null ? tj / s.dim * d.d : null, ttd = v.terima !== null && tt !== null ? tt / s.dim * d.d : null;
-      var calc = { aj: v.jual !== null ? cj : null, at: v.terima !== null ? ct : null, tj: tjd, ej: tjd ? cj / tjd : null, tt: ttd, et: ttd ? ct / ttd : null, ar: v.piutang !== null && jl ? v.piutang / jl * 30 : null };
+      var calc = { aj: v.jual !== null ? cj : null, at: v.terima !== null ? ct : null, tj: tjd, ej: tjd ? cj / tjd : null, tt: ttd, et: ttd ? ct / ttd : null };
       var cells = XL_GROUPS.map(function (g) {
         return g.cols.map(function (c) {
           var k = c[0], out;
           if (k === "ej" || k === "et") out = pc(calc[k]);
-          else if (k === "ar") out = calc.ar === null ? "" : fmtNum(calc.ar, 1);
           else if (k in calc) out = num(calc[k]);
           else out = num(v[k]);
           return '<td class="' + (k in calc ? "calc" : "") + '">' + out + "</td>";
@@ -641,9 +631,7 @@
       push(x[0], "Perlu per hari (" + b.left + " hari lagi)", b.needPerDay, null);
     });
     push("Penjualan", "Penjualan bulan lalu", P.jualLalu.v, null);
-    var jl = P.jualLalu.v;
     push("Piutang", "Sisa piutang", cur.piutang, base && cur.piutang !== null && base.piutang !== null ? cur.piutang - base.piutang : null);
-    push("Piutang", "AR Days", cur.piutang !== null && jl ? cur.piutang / jl * 30 : null, null, FMT_DAY);
     push("Piutang", "Sisa piutang bulan lalu", P.piutangLalu.v, null);
     [["Nota", SECTIONS.nota], ["Klaim", SECTIONS.klaim], ["Stock", SECTIONS.stock], ["Hutang", SECTIONS.hutang]].forEach(function (g) {
       g[1].forEach(function (k) {
